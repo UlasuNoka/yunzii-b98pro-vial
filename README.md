@@ -39,6 +39,10 @@ Enter `wb32-dfu` bootloader mode via the `QK_BOOT` keycode (preserves EEPROM con
 wb32-dfu-updater_cli -t -s 0x08000000 -D out/b98pro_vial.bin
 ```
 
+## Deterministic BUILD_ID
+
+`scripts/compute_build_id.py` derives a deterministic 24-bit `BUILD_ID` (`0x000001..0xFFFFFE`) from EEPROM-layout parameters (`wear_leveling.logical_size`, matrix/encoder dimensions, layer/macro/Vial table counts, EEPROM feature flags, `VIAL_KEYBOARD_UID`, and `SI2911_EEPROM_SCHEMA_VERSION`) rather than generating a random value per compile. This makes firmware binaries bit-for-bit reproducible and prevents Vial from wiping user EEPROM data across routine firmware updates. Increment `SI2911_EEPROM_SCHEMA_VERSION` in `keyboards/hfdkb/si2911/keymaps/vial/config.h` whenever custom EEPROM structs (`dev_info`/`bled_info`) change layout.
+
 ## Static Audit
 
 ```bash

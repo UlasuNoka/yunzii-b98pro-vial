@@ -44,6 +44,8 @@ jobs:
         run: |
           set -euo pipefail
           source config/pins.env
+          QMK_BUILD_ID="$(python3 scripts/compute_build_id.py)"
+          echo "[INFO] Using deterministic QMK_BUILD_ID=${QMK_BUILD_ID}"
           mkdir -p out
           docker run --rm \
             -u "$(id -u):$(id -g)" \
@@ -51,6 +53,7 @@ jobs:
             -e KEYBOARD="$KEYBOARD" \
             -e KEYMAP="$KEYMAP" \
             -e OUT_PREFIX="$OUT_PREFIX" \
+            -e QMK_BUILD_ID="$QMK_BUILD_ID" \
             -v "${GITHUB_WORKSPACE}/work/vial-qmk:/qmk_firmware" \
             -v "${GITHUB_WORKSPACE}/out:/out" \
             -v "${GITHUB_WORKSPACE}/scripts/03_compile.sh:/compile.sh:ro" \

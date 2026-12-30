@@ -2,3 +2,4 @@
 0002-rgb-matrix-stateful-raindrops.patch
 0003-rgb-matrix-typing-heatmap-overflow-and-limit.patch
 0004-rgb-matrix-runtime-react-on-press-hook.patch
+0005-deterministic-build-id.patch

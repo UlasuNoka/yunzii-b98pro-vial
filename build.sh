@@ -61,6 +61,11 @@ fi
 
 "${ROOT}/scripts/02_apply_overlay.sh" "$WORK_DIR"
 
+if [[ -z "${QMK_BUILD_ID:-}" ]]; then
+    QMK_BUILD_ID="$(python3 "${ROOT}/scripts/compute_build_id.py")"
+fi
+log_info "Using deterministic QMK_BUILD_ID=${QMK_BUILD_ID}"
+
 log_info "Running pinned container: ${QMK_CLI_IMAGE}"
 docker run --rm \
     -u "$(id -u):$(id -g)" \
@@ -68,7 +73,7 @@ docker run --rm \
     -e KEYBOARD="$KEYBOARD" \
     -e KEYMAP="$KEYMAP" \
     -e OUT_PREFIX="$OUT_PREFIX" \
-    -e QMK_BUILD_ID="${QMK_BUILD_ID:-}" \
+    -e QMK_BUILD_ID="$QMK_BUILD_ID" \
     -v "${WORK_DIR}:/qmk_firmware" \
     -v "${OUT_DIR}:/out" \
     -v "${ROOT}/scripts/03_compile.sh:/compile.sh:ro" \

@@ -44,6 +44,7 @@ EXECUTABLE_SCRIPTS = (
     "scripts/03_compile.sh",
     "scripts/04_verify_report.py",
     "scripts/audit.py",
+    "scripts/compute_build_id.py",
 )
 
 TEXT_EXTS = {
@@ -195,8 +196,25 @@ def main() -> int:
     if not km_cfg.is_file():
         fail(f"Missing keymap config.h: {km_cfg.relative_to(root)}")
     else:
-        if not VIAL_UID_RE.search(km_cfg.read_text(encoding="utf-8")):
+        km_cfg_text = km_cfg.read_text(encoding="utf-8")
+        if not VIAL_UID_RE.search(km_cfg_text):
             fail(f"Invalid or missing 8-byte VIAL_KEYBOARD_UID in {km_cfg.relative_to(root)}")
+        if not re.search(r"#\s*define\s+SI2911_EEPROM_SCHEMA_VERSION\s+\d+", km_cfg_text):
+            fail(f"Missing SI2911_EEPROM_SCHEMA_VERSION in {km_cfg.relative_to(root)}")
+
+    bid_script = root / "scripts" / "compute_build_id.py"
+    if bid_script.is_file():
+        res = subprocess.run(
+            [sys.executable, str(bid_script)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            fail(f"compute_build_id.py failed: {res.stderr.strip()}")
+        else:
+            val = res.stdout.strip()
+            if not re.fullmatch(r"0x00[0-9A-F]{6}", val) or not (0x000001 <= int(val, 16) <= 0xFFFFFE):
+                fail(f"compute_build_id.py returned out-of-range value: {val}")
 
     # 6. Verify patches/series matches all *.patch files in patches/.
     patches_dir = root / "patches"

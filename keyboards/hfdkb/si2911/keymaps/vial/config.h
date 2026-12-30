@@ -9,3 +9,6 @@
 #define VIAL_KEY_OVERRIDE_ENTRIES 16
 #define VIAL_ALT_REPEAT_KEY_ENTRIES 16
 #define DYNAMIC_KEYMAP_MACRO_COUNT 32
+
+// Increment whenever custom EEPROM structs (dev_info/bled_info) change layout.
+#define SI2911_EEPROM_SCHEMA_VERSION 1

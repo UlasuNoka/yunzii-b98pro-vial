@@ -1,0 +1,27 @@
+diff --git a/util/build_id.py b/util/build_id.py
+index 77e56b59..34418e08 100644
+--- a/util/build_id.py
++++ b/util/build_id.py
+@@ -1,8 +1,21 @@
++import os
+ import random
+ 
+ 
+ def main():
+-    print("#define BUILD_ID ((uint32_t)0x{:08X})".format(random.randrange(0, 2 ** 24 - 1)))
++    raw = os.environ.get("QMK_BUILD_ID", "").strip()
++    if raw:
++        try:
++            build_id = int(raw, 0)
++        except ValueError as exc:
++            raise SystemExit(f"Invalid QMK_BUILD_ID value: {raw!r}") from exc
++        if not (0x000001 <= build_id <= 0xFFFFFE):
++            raise SystemExit(
++                f"QMK_BUILD_ID out of valid range 0x000001..0xFFFFFE: 0x{build_id:08X}"
++            )
++    else:
++        build_id = random.randrange(1, 2 ** 24 - 1)
++    print("#define BUILD_ID ((uint32_t)0x{:08X})".format(build_id))
+ 
+ 
+ if __name__ == "__main__":
