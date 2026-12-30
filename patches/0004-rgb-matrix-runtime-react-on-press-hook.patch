@@ -1,0 +1,67 @@
+diff --git a/quantum/rgb_matrix/rgb_matrix.c b/quantum/rgb_matrix/rgb_matrix.c
+index 444bcd01..2c7c6e0a 100644
+--- a/quantum/rgb_matrix/rgb_matrix.c
++++ b/quantum/rgb_matrix/rgb_matrix.c
+@@ -17,6 +17,14 @@
+  */
+ 
+ #include "rgb_matrix.h"
++
++__attribute__((weak)) bool rgb_matrix_react_on_press_kb(void) {
++#ifdef RGB_MATRIX_KEYRELEASES
++    return false;
++#else
++    return true;
++#endif
++}
+ #include "progmem.h"
+ #include "eeconfig.h"
+ #include "keyboard.h"
+@@ -172,16 +180,15 @@ void rgb_matrix_handle_key_event(uint8_t row, uint8_t col, bool pressed) {
+     if (!is_keyboard_master()) return;
+ #endif
+ 
++#if defined(RGB_MATRIX_KEYREACTIVE_ENABLED) || (defined(RGB_MATRIX_FRAMEBUFFER_EFFECTS) && defined(ENABLE_RGB_MATRIX_TYPING_HEATMAP))
++    const bool react = rgb_matrix_react_on_press_kb() ? pressed : !pressed;
++#endif
++
+ #ifdef RGB_MATRIX_KEYREACTIVE_ENABLED
+     uint8_t led[LED_HITS_TO_REMEMBER];
+     uint8_t led_count = 0;
+ 
+-#    if defined(RGB_MATRIX_KEYRELEASES)
+-    if (!pressed)
+-#    elif defined(RGB_MATRIX_KEYPRESSES)
+-    if (pressed)
+-#    endif // defined(RGB_MATRIX_KEYRELEASES)
+-    {
++    if (react) {
+         led_count = rgb_matrix_map_row_column_to_led(row, col, led);
+     }
+ 
+@@ -204,12 +211,7 @@ void rgb_matrix_handle_key_event(uint8_t row, uint8_t col, bool pressed) {
+ #endif // RGB_MATRIX_KEYREACTIVE_ENABLED
+ 
+ #if defined(RGB_MATRIX_FRAMEBUFFER_EFFECTS) && defined(ENABLE_RGB_MATRIX_TYPING_HEATMAP)
+-#    if defined(RGB_MATRIX_KEYRELEASES)
+-    if (!pressed)
+-#    else
+-    if (pressed)
+-#    endif // defined(RGB_MATRIX_KEYRELEASES)
+-    {
++    if (react) {
+         if (rgb_matrix_config.mode == RGB_MATRIX_TYPING_HEATMAP) {
+             process_rgb_matrix_typing_heatmap(row, col);
+         }
+diff --git a/quantum/rgb_matrix/rgb_matrix.h b/quantum/rgb_matrix/rgb_matrix.h
+index 2c43f6ab..53384727 100644
+--- a/quantum/rgb_matrix/rgb_matrix.h
++++ b/quantum/rgb_matrix/rgb_matrix.h
+@@ -157,6 +157,7 @@ void rgb_matrix_set_color(int index, uint8_t red, uint8_t green, uint8_t blue);
+ void rgb_matrix_set_color_all(uint8_t red, uint8_t green, uint8_t blue);
+ 
+ void rgb_matrix_handle_key_event(uint8_t row, uint8_t col, bool pressed);
++bool rgb_matrix_react_on_press_kb(void);
+ 
+ void rgb_matrix_task(void);
+ 

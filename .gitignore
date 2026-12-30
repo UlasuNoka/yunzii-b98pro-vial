@@ -1,0 +1,9 @@
+work/
+out/
+*.bin
+*.elf
+*.hex
+*.map
+__pycache__/
+*.pyc
+.DS_Store

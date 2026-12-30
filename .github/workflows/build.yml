@@ -1,0 +1,108 @@
+name: Build Firmware
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      make_release:
+        description: Create a draft GitHub Release with compiled firmware artifacts
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: Optional tag name for draft release (defaults to b98pro-vial-<date>-<sha>)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Fetch pinned vial-qmk and submodules
+        run: ./scripts/01_fetch_qmk.sh
+
+      - name: Apply patches and keyboard overlay
+        run: ./scripts/02_apply_overlay.sh
+
+      - name: Compile firmware in pinned QMK container
+        run: |
+          set -euo pipefail
+          source config/pins.env
+          mkdir -p out
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e KEYBOARD="$KEYBOARD" \
+            -e KEYMAP="$KEYMAP" \
+            -e OUT_PREFIX="$OUT_PREFIX" \
+            -v "${GITHUB_WORKSPACE}/work/vial-qmk:/qmk_firmware" \
+            -v "${GITHUB_WORKSPACE}/out:/out" \
+            -v "${GITHUB_WORKSPACE}/scripts/03_compile.sh:/compile.sh:ro" \
+            "$QMK_CLI_IMAGE" \
+            bash -c "bash /compile.sh"
+
+      - name: Verify binary and generate build report
+        run: python3 scripts/04_verify_report.py out
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: yunzii-b98pro-vial-firmware
+          path: |
+            out/b98pro_vial.bin
+            out/b98pro_vial.hex
+            out/b98pro_vial.elf
+            out/b98pro_vial.map
+            out/b98pro_vial.vial.json
+            out/SHA256SUMS.txt
+            out/summary.md
+          retention-days: 30
+
+  publish-release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.make_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download firmware artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: yunzii-b98pro-vial-firmware
+          path: release-assets
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="b98pro-vial-$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}"
+          fi
+          gh release create "$TAG" \
+            release-assets/b98pro_vial.bin \
+            release-assets/b98pro_vial.hex \
+            release-assets/b98pro_vial.vial.json \
+            release-assets/SHA256SUMS.txt \
+            --draft \
+            --title "YUNZII B98 PRO Vial Firmware (${TAG})" \
+            --notes-file release-assets/summary.md

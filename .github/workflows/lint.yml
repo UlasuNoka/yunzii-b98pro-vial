@@ -1,0 +1,60 @@
+name: Lint
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install shellcheck and pinned actionlint
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+
+          ACTIONLINT_VER="1.7.12"
+          ACTIONLINT_SHA="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          TMPDIR_AL="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR_AL"' EXIT
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER}_linux_amd64.tar.gz" \
+            -o "${TMPDIR_AL}/actionlint.tar.gz"
+          echo "${ACTIONLINT_SHA}  ${TMPDIR_AL}/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "${TMPDIR_AL}/actionlint.tar.gz" -C "${TMPDIR_AL}" actionlint
+          sudo install -m 0755 "${TMPDIR_AL}/actionlint" /usr/local/bin/actionlint
+
+      - name: Run actionlint
+        run: actionlint -color
+
+      - name: Run shellcheck
+        run: |
+          set -euo pipefail
+          shellcheck -x build.sh scripts/lib/common.sh scripts/*.sh
+
+      - name: Run repository audit and patch queue dry-run
+        run: |
+          set -euo pipefail
+          source config/pins.env
+          QMK_TMP="$(mktemp -d)"
+          trap 'rm -rf "$QMK_TMP"' EXIT
+          git -C "$QMK_TMP" init -q
+          git -C "$QMK_TMP" remote add origin "$VIAL_QMK_REPO"
+          git -C "$QMK_TMP" fetch --depth=1 origin "$VIAL_QMK_SHA"
+          git -C "$QMK_TMP" checkout --detach FETCH_HEAD
+          python3 scripts/audit.py --check-patches "$QMK_TMP"
