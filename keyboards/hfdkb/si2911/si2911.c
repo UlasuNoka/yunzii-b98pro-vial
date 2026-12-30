@@ -17,6 +17,7 @@
 #include QMK_KEYBOARD_H
 
 #include "common/bt_task.h"
+#include "common/ext_cfg.h"
 
 // clang-format off
 #ifdef RGB_MATRIX_ENABLE
@@ -183,7 +184,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
 
 #ifdef RGB_MATRIX_ENABLE
 bool rgb_matrix_react_on_press_kb(void) {
-    return dev_info.react_on_press;
+    return ext_cfg.react_mode != REACT_MODE_RELEASE;
 }
 #endif
 

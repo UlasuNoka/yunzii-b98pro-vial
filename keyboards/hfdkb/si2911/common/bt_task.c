@@ -11,6 +11,7 @@
 #include QMK_KEYBOARD_H
 
 #include "bt_task.h"
+#include "ext_cfg.h"
 #include "uart.h"
 #include "usb_main.h"
 #include "dynamic_keymap.h"
@@ -60,10 +61,6 @@ static void close_rgb(void);
 #define WL_CONN_INTVL_MS (500)           // 2Hz blink for connecting
 #define WL_CONNECTED_LAST_MS (1 * 1000)  // Show wl connected status for 1s
 #define USB_CONNECTED_LAST_MS (2 * 1000) // Show USB connected status for 2s
-
-/* Sleep and standby timeouts */
-#define LED_OFF_STANDBY_TIMEOUT_MS (5 * 60 * 1000) // 5 minutes
-#define ENTRY_SLEEP_TIMEOUT_MS (30 * 60 * 1000)    // 30 minutes
 
 /* Array size calculations */
 #define NUM_LONG_PRESS_KEYS (sizeof(long_pressed_keys) / sizeof(long_pressed_keys_t))
@@ -326,6 +323,7 @@ void bt_init(void) {
         dev_info.last_devs = DEVS_HOST1;
         eeconfig_update_user(dev_info.raw);
     }
+    ext_cfg_init();
 
     bt_init_time = timer_read32();
     chThdCreateStatic(waThread1, sizeof(waThread1), HIGHPRIO, Thread1, NULL);
@@ -850,7 +848,11 @@ void led_deconfig_all(void) {
 }
 
 static void led_off_standby(void) {
-    if (timer_elapsed32(key_press_time) >= LED_OFF_STANDBY_TIMEOUT_MS) {
+    if (ext_cfg.led_off_min == 0) {
+        return;
+    }
+    uint32_t timeout_ms = (uint32_t)ext_cfg.led_off_min * 60000UL;
+    if (timer_elapsed32(key_press_time) >= timeout_ms) {
         if (!backlight_sleep_flag) {
             backlight_sleep_flag = true;
             led_deconfig_all();
@@ -870,7 +872,9 @@ static void close_rgb(void) {
     led_off_standby();
 
     if (sober) {
-        if (kb_sleep_flag || (timer_elapsed32(key_press_time) >= ENTRY_SLEEP_TIMEOUT_MS)) {
+        bool sleep_timeout = (ext_cfg.deep_sleep_min > 0) &&
+                             (timer_elapsed32(key_press_time) >= ((uint32_t)ext_cfg.deep_sleep_min * 60000UL));
+        if (kb_sleep_flag || sleep_timeout) {
             bak_rgb_toggle = rgb_matrix_config.enable;
             sober          = false;
             close_rgb_time = timer_read32();
@@ -1393,9 +1397,21 @@ bool bt_indicators_advanced(uint8_t led_min, uint8_t led_max) {
     bt_bat_query_period();
     bt_charging_indication();
 
-    uint8_t ind_v = Low_power ? 0x38 : 0xC8;
-    if (curr_role_ind & ROLE_LWIN) set_role_color(ROLE_LWIN, ind_v, ind_v, ind_v);
-    if (curr_role_ind & ROLE_NUM)  set_role_color(ROLE_NUM, ind_v, ind_v, ind_v);
+    bool fn_active     = (ind_base_layer == 0) ? layer_state_is(1) : layer_state_is(3);
+    bool show_lock_ind = (ext_cfg.ind_mode == IND_MODE_ALWAYS) ||
+                         (ext_cfg.ind_mode == IND_MODE_FN_ONLY && fn_active);
+    if (show_lock_ind && curr_role_ind) {
+        uint8_t ind_r = ext_cfg.ind_r;
+        uint8_t ind_g = ext_cfg.ind_g;
+        uint8_t ind_b = ext_cfg.ind_b;
+        if (Low_power) {
+            ind_r = (uint8_t)(((uint16_t)ind_r * SI2911_IND_LOW_POWER_VAL) / SI2911_IND_DEFAULT_VAL);
+            ind_g = (uint8_t)(((uint16_t)ind_g * SI2911_IND_LOW_POWER_VAL) / SI2911_IND_DEFAULT_VAL);
+            ind_b = (uint8_t)(((uint16_t)ind_b * SI2911_IND_LOW_POWER_VAL) / SI2911_IND_DEFAULT_VAL);
+        }
+        if (curr_role_ind & ROLE_LWIN) set_role_color(ROLE_LWIN, ind_r, ind_g, ind_b);
+        if (curr_role_ind & ROLE_NUM)  set_role_color(ROLE_NUM, ind_r, ind_g, ind_b);
+    }
 
     // Factory reset
     factory_reset_indicate();

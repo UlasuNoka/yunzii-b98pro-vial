@@ -62,6 +62,11 @@
 #define SPI_MOSI_PAL_MODE 5
 
 #define EXTERNAL_FLASH_SPI_SLAVE_SELECT_PIN C12
+// Zbit ZB25VQ80 (JEDEC 5E 32 14): 1024 KB (256 x 4 KB sectors).
+#define EXTERNAL_FLASH_SIZE (1024 * 1024L)
+
+// Persistent board-level extended settings block (replaces legacy 4-byte eeconfig_kb).
+#define EECONFIG_KB_DATA_SIZE 32
 
 /* I2C Config for LED Driver */
 #define SNLED27351_I2C_ADDRESS_1 SNLED27351_I2C_ADDRESS_GND

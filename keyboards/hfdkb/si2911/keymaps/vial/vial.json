@@ -92,6 +92,16 @@
       "name": "React Mode",
       "title": "Toggle RGB react on press/release",
       "shortName": "REACT_TOG"
+    },
+    {
+      "name": "Ind Mode",
+      "title": "Cycle Win/Num indicator mode (Always / Fn-only / Off)",
+      "shortName": "IND_MOD"
+    },
+    {
+      "name": "Ind Color",
+      "title": "Cycle Win/Num indicator color preset",
+      "shortName": "IND_CLR"
     }
   ],
   "layouts": {

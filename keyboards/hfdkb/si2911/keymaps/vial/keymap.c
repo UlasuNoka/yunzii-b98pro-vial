@@ -19,6 +19,7 @@
 #    include "bt_task.h"
 #endif
 #include "dynamic_keymap.h"
+#include "ext_cfg.h"
 #include "bled.h"
 #include "lib/lib8tion/lib8tion.h"
 #include "usb_main.h"
@@ -112,14 +113,14 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         case SLED_VAI:
         case BLED_VAI: {
             if (record->event.pressed) {
-                uint8_t *val = (keycode == SLED_VAI) ? &bled_info.sled_val : &bled_info.bled_val;
+                uint8_t *val = (keycode == SLED_VAI) ? &ext_cfg.sled_val : &ext_cfg.bled_val;
                 if (*val >= RGB_MATRIX_MAXIMUM_BRIGHTNESS) {
                     *val = 0;
                 } else {
                     uint16_t next = (uint16_t)(*val) + (RGB_MATRIX_MAXIMUM_BRIGHTNESS / 6);
                     *val = (next > RGB_MATRIX_MAXIMUM_BRIGHTNESS) ? RGB_MATRIX_MAXIMUM_BRIGHTNESS : (uint8_t)next;
                 }
-                eeconfig_update_kb(bled_info.raw);
+                ext_cfg_save();
             }
             return false;
         }
@@ -128,19 +129,19 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         case BLED_SPI: {
             if (record->event.pressed) {
                 if (keycode == SLED_SPI) {
-                    if (bled_info.sled_speed == UINT8_MAX) {
-                        bled_info.sled_speed = 0;
+                    if (ext_cfg.sled_speed == UINT8_MAX) {
+                        ext_cfg.sled_speed = 0;
                     } else {
-                        bled_info.sled_speed = qadd8(bled_info.sled_speed, RGB_MATRIX_SPD_STEP);
+                        ext_cfg.sled_speed = qadd8(ext_cfg.sled_speed, RGB_MATRIX_SPD_STEP);
                     }
                 } else {
-                    if (bled_info.bled_speed == UINT8_MAX) {
-                        bled_info.bled_speed = 0;
+                    if (ext_cfg.bled_speed == UINT8_MAX) {
+                        ext_cfg.bled_speed = 0;
                     } else {
-                        bled_info.bled_speed = qadd8(bled_info.bled_speed, RGB_MATRIX_SPD_STEP);
+                        ext_cfg.bled_speed = qadd8(ext_cfg.bled_speed, RGB_MATRIX_SPD_STEP);
                     }
                 }
-                eeconfig_update_kb(bled_info.raw);
+                ext_cfg_save();
             }
             return false;
         }
@@ -160,10 +161,22 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
 
         case REACT_TOG: {
             if (record->event.pressed) {
-                chSysLock();
-                dev_info.react_on_press = !dev_info.react_on_press;
-                chSysUnlock();
-                eeconfig_update_user(dev_info.raw);
+                ext_cfg.react_mode = (ext_cfg.react_mode == REACT_MODE_RELEASE) ? REACT_MODE_PRESS : REACT_MODE_RELEASE;
+                ext_cfg_save();
+            }
+            return false;
+        }
+
+        case IND_MOD: {
+            if (record->event.pressed) {
+                ext_cfg_cycle_ind_mode();
+            }
+            return false;
+        }
+
+        case IND_CLR: {
+            if (record->event.pressed) {
+                ext_cfg_cycle_ind_color();
             }
             return false;
         }

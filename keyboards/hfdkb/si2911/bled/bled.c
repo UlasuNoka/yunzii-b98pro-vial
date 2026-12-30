@@ -16,11 +16,10 @@
 
 #include "bled.h"
 #include "../common/bt_task.h"
+#include "../common/ext_cfg.h"
 #include "lib/lib8tion/lib8tion.h"
 
 #define BLED_VAL_STEP 64
-
-bled_info_t bled_info = {0};
 
 // Color table for fixed color modes
 // clang-format off
@@ -94,27 +93,27 @@ void bled_task(void) {
     uint8_t c_idx = (dev_info.bled_color > 0 && dev_info.bled_color < COLOR_COUNT) ? (dev_info.bled_color - 1) : 0;
     switch (dev_info.bled_mode) {
         case BLED_MODE_FLOW: {
-            uint8_t time = scale16by8(g_rgb_timer, qadd8(bled_info.bled_speed / 4, 1));
+            uint8_t time = scale16by8(g_rgb_timer, qadd8(ext_cfg.bled_speed / 4, 1));
             for (uint8_t i = 0; i < BLED_LED_NUM; i++) {
-                RGB rgb = hsv_to_rgb((HSV){g_led_config.point[bled_leds[i]].x - time, 255, bled_info.bled_val});
+                RGB rgb = hsv_to_rgb((HSV){g_led_config.point[bled_leds[i]].x - time, 255, ext_cfg.bled_val});
                 bled_set_aux_target(i, rgb.r, rgb.g, rgb.b, 6);
             }
             break;
         }
         case BLED_MODE_NEON: {
-            uint8_t time = scale16by8(g_rgb_timer, qadd8(bled_info.bled_speed / 8, 1));
-            RGB     rgb  = hsv_to_rgb((HSV){time, 255, bled_info.bled_val});
+            uint8_t time = scale16by8(g_rgb_timer, qadd8(ext_cfg.bled_speed / 8, 1));
+            RGB     rgb  = hsv_to_rgb((HSV){time, 255, ext_cfg.bled_val});
             for (uint8_t i = 0; i < BLED_LED_NUM; i++) bled_set_aux_target(i, rgb.r, rgb.g, rgb.b, 8);
             break;
         }
         case BLED_MODE_SOLID: {
-            RGB rgb = hsv_to_rgb((HSV){hsv_table[c_idx][0], hsv_table[c_idx][1], bled_info.bled_val});
+            RGB rgb = hsv_to_rgb((HSV){hsv_table[c_idx][0], hsv_table[c_idx][1], ext_cfg.bled_val});
             for (uint8_t i = 0; i < BLED_LED_NUM; i++) bled_set_aux_target(i, rgb.r, rgb.g, rgb.b, 8);
             break;
         }
         case BLED_MODE_BREATHING: {
-            uint8_t time       = scale16by8(g_rgb_timer, qadd8(bled_info.bled_speed / 4, 1));
-            uint8_t brightness = scale8(abs8(sin8(time / 2) - 128) * 2, bled_info.bled_val);
+            uint8_t time       = scale16by8(g_rgb_timer, qadd8(ext_cfg.bled_speed / 4, 1));
+            uint8_t brightness = scale8(abs8(sin8(time / 2) - 128) * 2, ext_cfg.bled_val);
             RGB     rgb        = hsv_to_rgb((HSV){hsv_table[c_idx][0], hsv_table[c_idx][1], brightness});
             for (uint8_t i = 0; i < BLED_LED_NUM; i++) bled_set_aux_target(i, rgb.r, rgb.g, rgb.b, 6);
             break;
@@ -127,21 +126,21 @@ void sled_task(void) {
     uint8_t c_idx = (dev_info.sled_color > 0 && dev_info.sled_color < COLOR_COUNT) ? (dev_info.sled_color - 1) : 0;
     switch (dev_info.sled_mode) {
         case SLED_MODE_FLOW: {
-            uint8_t time = scale16by8(g_rgb_timer, qadd8(bled_info.sled_speed / 4, 1));
+            uint8_t time = scale16by8(g_rgb_timer, qadd8(ext_cfg.sled_speed / 4, 1));
             for (uint8_t i = 0; i < SLED_LED_NUM; i++) {
-                RGB rgb = hsv_to_rgb((HSV){g_led_config.point[sled_leds[i]].x - time, 255, bled_info.sled_val});
+                RGB rgb = hsv_to_rgb((HSV){g_led_config.point[sled_leds[i]].x - time, 255, ext_cfg.sled_val});
                 bled_set_aux_target(2 + i, rgb.r, rgb.g, rgb.b, 6);
             }
             break;
         }
         case SLED_MODE_CYCLE: {
-            uint8_t time    = scale16by8(g_rgb_timer, qadd8(bled_info.sled_speed / 63, 1));
+            uint8_t time    = scale16by8(g_rgb_timer, qadd8(ext_cfg.sled_speed / 63, 1));
             uint8_t cyc_len = SLED_CYCLE_LED_COUNT * 2;
             uint8_t pos     = time % cyc_len;
             uint8_t led_pos = (pos < SLED_CYCLE_LED_COUNT) ? pos : (cyc_len - 1 - pos);
             HSV base_hsv    = (dev_info.sled_color == COLOR_RAINBOW)
-                                  ? (HSV){time * 16, 255, bled_info.sled_val}
-                                  : (HSV){hsv_table[c_idx][0], hsv_table[c_idx][1], bled_info.sled_val};
+                                  ? (HSV){time * 16, 255, ext_cfg.sled_val}
+                                  : (HSV){hsv_table[c_idx][0], hsv_table[c_idx][1], ext_cfg.sled_val};
             RGB rgb = hsv_to_rgb(base_hsv);
             for (uint8_t i = 0; i < SLED_LED_NUM; i++) {
                 if (i == led_pos) bled_set_aux_target(2 + i, rgb.r, rgb.g, rgb.b, 1);
@@ -150,14 +149,14 @@ void sled_task(void) {
             break;
         }
         case SLED_MODE_NEON: {
-            uint8_t time = scale16by8(g_rgb_timer, qadd8(bled_info.sled_speed / 8, 1));
-            RGB     rgb  = hsv_to_rgb((HSV){time, 255, bled_info.sled_val});
+            uint8_t time = scale16by8(g_rgb_timer, qadd8(ext_cfg.sled_speed / 8, 1));
+            RGB     rgb  = hsv_to_rgb((HSV){time, 255, ext_cfg.sled_val});
             for (uint8_t i = 0; i < SLED_LED_NUM; i++) bled_set_aux_target(2 + i, rgb.r, rgb.g, rgb.b, 8);
             break;
         }
         case SLED_MODE_BREATHING: {
-            uint8_t time       = scale16by8(g_rgb_timer, qadd8(bled_info.sled_speed / 4, 1));
-            uint8_t brightness = scale8(abs8(sin8(time / 2) - 128) * 2, bled_info.sled_val);
+            uint8_t time       = scale16by8(g_rgb_timer, qadd8(ext_cfg.sled_speed / 4, 1));
+            uint8_t brightness = scale8(abs8(sin8(time / 2) - 128) * 2, ext_cfg.sled_val);
             for (uint8_t i = 0; i < SLED_LED_NUM; i++) {
                 HSV hsv = (dev_info.sled_color == COLOR_RAINBOW) ? (HSV){i * 45, 255, brightness} : (HSV){hsv_table[c_idx][0], hsv_table[c_idx][1], brightness};
                 RGB rgb = hsv_to_rgb(hsv);
@@ -167,7 +166,7 @@ void sled_task(void) {
         }
         case SLED_MODE_SOLID: {
             for (uint8_t i = 0; i < SLED_LED_NUM; i++) {
-                HSV hsv = (dev_info.sled_color == COLOR_RAINBOW) ? (HSV){i * 45, 255, bled_info.sled_val} : (HSV){hsv_table[c_idx][0], hsv_table[c_idx][1], bled_info.sled_val};
+                HSV hsv = (dev_info.sled_color == COLOR_RAINBOW) ? (HSV){i * 45, 255, ext_cfg.sled_val} : (HSV){hsv_table[c_idx][0], hsv_table[c_idx][1], ext_cfg.sled_val};
                 RGB rgb = hsv_to_rgb(hsv);
                 bled_set_aux_target(2 + i, rgb.r, rgb.g, rgb.b, 8);
             }
@@ -178,14 +177,14 @@ void sled_task(void) {
 }
 
 void bled_low_indicate(void) {
-    uint8_t max_v   = (bled_info.sled_val > 20) ? bled_info.sled_val : 120;
+    uint8_t max_v   = (ext_cfg.sled_val > 20) ? ext_cfg.sled_val : 120;
     uint8_t pulse_v = scale8(255 - cos8(scale16by8(g_rgb_timer, 96)), max_v);
     bled_set_aux_target(2, pulse_v, 0, 0, 2);
     for (uint8_t i = 1; i < SLED_LED_NUM; i++) bled_set_aux_target(2 + i, 0, 0, 0, 12);
 }
 
 void bled_charging_indicate(void) {
-    uint8_t time      = scale16by8(g_rgb_timer / 4, qadd8(bled_info.sled_speed / 63, 1));
+    uint8_t time      = scale16by8(g_rgb_timer / 4, qadd8(ext_cfg.sled_speed / 63, 1));
     uint8_t led_index = time % 5; // Cycle through 0-4
 
     // Clear all LEDs first
@@ -196,11 +195,11 @@ void bled_charging_indicate(void) {
     // Set the color
     // HSV base_hsv;
     // if (dev_info.sled_color == COLOR_RAINBOW) {
-    //     base_hsv = (HSV){time * 16, 255, bled_info.sled_val};
+    //     base_hsv = (HSV){time * 16, 255, ext_cfg.sled_val};
     // } else {
     //     base_hsv.h = hsv_table[dev_info.sled_color - 1][0];
     //     base_hsv.s = hsv_table[dev_info.sled_color - 1][1];
-    //     base_hsv.v = bled_info.sled_val;
+    //     base_hsv.v = ext_cfg.sled_val;
     // }
 
     // Light up only the current LED in the cycle
@@ -251,28 +250,18 @@ void bled_vol_indicate(void) {
 }
 
 void bled_init(void) {
-    dev_info.raw  = eeconfig_read_user();
-    bled_info.raw = eeconfig_read_kb();
-    if (bled_info.bled_val > RGB_MATRIX_MAXIMUM_BRIGHTNESS) bled_info.bled_val = RGB_MATRIX_MAXIMUM_BRIGHTNESS;
-    if (bled_info.sled_val > RGB_MATRIX_MAXIMUM_BRIGHTNESS) bled_info.sled_val = RGB_MATRIX_MAXIMUM_BRIGHTNESS;
+    dev_info.raw = eeconfig_read_user();
+    ext_cfg_init();
     if (dev_info.bled_mode >= BLED_MODE_COUNT) dev_info.bled_mode = BLED_MODE_FLOW;
     if (dev_info.sled_mode >= SLED_MODE_COUNT) dev_info.sled_mode = SLED_MODE_FLOW;
 }
 
 void bled_eeconfig_init(void) {
-    chSysLock();
-    dev_info.react_on_press = 0;
-    chSysUnlock();
     dev_info.sled_mode  = SLED_MODE_FLOW;
     dev_info.bled_mode  = BLED_MODE_FLOW;
     dev_info.bled_color = COLOR_RED;
     dev_info.sled_color = COLOR_RED;
     eeconfig_update_user(dev_info.raw);
 
-    bled_info.bled_val   = RGB_MATRIX_MAXIMUM_BRIGHTNESS;
-    bled_info.bled_speed = RGB_MATRIX_DEFAULT_SPD;
-
-    bled_info.sled_val   = RGB_MATRIX_MAXIMUM_BRIGHTNESS;
-    bled_info.sled_speed = RGB_MATRIX_DEFAULT_SPD;
-    eeconfig_update_kb(bled_info.raw);
+    ext_cfg_reset();
 }

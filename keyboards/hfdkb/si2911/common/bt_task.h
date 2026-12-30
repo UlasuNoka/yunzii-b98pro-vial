@@ -37,6 +37,8 @@ enum multimode_keycodes {
     RGB_TEST,
     WIN_TSK,
     REACT_TOG,
+    IND_MOD,
+    IND_CLR,
 };
 
 typedef enum {
@@ -49,8 +51,7 @@ extern kb_mode_t mode;
 typedef union {
     uint32_t raw;
     struct PACKED {
-        uint8_t devs : 7;
-        uint8_t react_on_press : 1;
+        uint8_t devs;
         uint8_t last_devs;
         uint8_t bled_color : 4;
         uint8_t bled_mode : 4;

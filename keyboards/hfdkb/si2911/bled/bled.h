@@ -56,17 +56,7 @@ typedef enum {
     COLOR_COUNT,
 } bled_color_preset_t;
 
-typedef union {
-    uint32_t raw;
-    struct PACKED {
-        uint8_t bled_val;   // Brightness
-        uint8_t bled_speed; // Speed
-        uint8_t sled_val;   // Brightness
-        uint8_t sled_speed; // Speed
-    };
-} bled_info_t;
-
-extern bled_info_t bled_info;
+extern const uint8_t hsv_table[COLOR_COUNT][3];
 
 void bled_task(void);
 void sled_task(void);
