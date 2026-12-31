@@ -181,6 +181,51 @@ export function patchIndicatorsSaveDom(state) {
   badge.textContent = m.text;
 }
 
+/**
+ * Targeted in-place update when hardware IND_MOD / IND_CLR / REACT_TOG keys are pressed.
+ */
+export function patchIndicatorsLiveDom(state) {
+  const active = document.activeElement;
+  document.querySelectorAll("[data-ind-mode]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.indMode) === state.cfg.indMode);
+  });
+  document.querySelectorAll("[data-react-mode]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.reactMode) === state.cfg.reactMode);
+  });
+  document.querySelectorAll("[data-ind-preset]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.indPreset) === state.cfg.indColorIdx);
+  });
+
+  const hex = getIndColorHex(state);
+  const picker = document.getElementById("indColorPicker");
+  if (picker && active !== picker && picker.value.toUpperCase() !== hex) picker.value = hex;
+  const hexInp = document.getElementById("indHexInput");
+  if (hexInp && active !== hexInp && hexInp.value.toUpperCase() !== hex) hexInp.value = hex;
+  const normBar = document.getElementById("indNormalBar");
+  if (normBar) normBar.style.background = hex;
+  const dimBar = document.getElementById("indDimBar");
+  if (dimBar) dimBar.style.background = computeLowBatHex(hex);
+  const nameEl = document.getElementById("indPresetName");
+  if (nameEl) {
+    nameEl.textContent = state.cfg.indColorIdx < IND_PRESETS.length
+      ? IND_PRESETS[state.cfg.indColorIdx].name
+      : "Custom RGB (0xFF)";
+  }
+
+  const ledOffEl = document.getElementById("ledOffRange");
+  if (ledOffEl && active !== ledOffEl) ledOffEl.value = String(Math.min(120, state.cfg.ledOffMin));
+  const deepEl = document.getElementById("deepSleepRange");
+  if (deepEl && active !== deepEl) deepEl.value = String(Math.min(240, state.cfg.deepSleepMin));
+  const ledOffVal = document.getElementById("ledOffVal");
+  if (ledOffVal) ledOffVal.textContent = state.cfg.ledOffMin === 0 ? "Never" : `${state.cfg.ledOffMin} min`;
+  const deepVal = document.getElementById("deepSleepVal");
+  if (deepVal) deepVal.textContent = state.cfg.deepSleepMin === 0 ? "Never" : `${state.cfg.deepSleepMin} min`;
+  const ledOffMeta = document.getElementById("ledOffMeta");
+  if (ledOffMeta) ledOffMeta.textContent = state.cfg.ledOffMin === 0 ? "Disabled" : `${state.cfg.ledOffMin} min idle`;
+  const deepMeta = document.getElementById("deepSleepMeta");
+  if (deepMeta) deepMeta.textContent = state.cfg.deepSleepMin === 0 ? "Disabled" : `${state.cfg.deepSleepMin} min idle`;
+}
+
 export function bindIndicators(app) {
   const { state } = app;
   bindOfflineBanner(app);

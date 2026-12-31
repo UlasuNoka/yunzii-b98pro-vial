@@ -305,6 +305,90 @@ export function patchEffectsSaveDom(state) {
   });
 }
 
+/**
+ * Targeted in-place update when hardware key combos change brightness, color, speed,
+ * or toggles while Effects & LED is open (without interrupting active slider drags).
+ */
+export function patchEffectsLiveDom(state) {
+  const maxBri = state.info?.maxBrightness ?? HW_SPEC.maxBrightness;
+  const active = document.activeElement;
+  const matrixOn = state.matrix.flags !== LED_FLAG_NONE;
+  const fxMeta = getVialRgbEffectMeta(state.matrix.mode);
+  const matrixColorHex = getMatrixColorHex(state);
+
+  const matSw = document.getElementById("fxMatrixToggle");
+  if (matSw) {
+    matSw.classList.toggle("on", matrixOn);
+    matSw.setAttribute("aria-checked", String(matrixOn));
+  }
+  const fxSel = document.getElementById("fxSelect");
+  if (fxSel && active !== fxSel && Number(fxSel.value) !== state.matrix.mode) {
+    fxSel.value = String(state.matrix.mode);
+  }
+  const fxCol = document.getElementById("fxColorPicker");
+  if (fxCol && active !== fxCol && fxCol.value.toUpperCase() !== matrixColorHex) {
+    fxCol.value = matrixColorHex;
+  }
+  const fxColHex = document.getElementById("fxColorHex");
+  if (fxColHex && fxMeta.usesColor) fxColHex.textContent = matrixColorHex;
+
+  const fxBri = document.getElementById("fxBright");
+  if (fxBri && active !== fxBri) fxBri.value = String(state.matrix.val);
+  const fxBriVal = document.getElementById("fxBrightVal");
+  if (fxBriVal) fxBriVal.textContent = `${state.matrix.val} / ${maxBri}`;
+
+  const fxSpd = document.getElementById("fxSpeed");
+  if (fxSpd && active !== fxSpd) fxSpd.value = String(state.matrix.speed);
+  const fxSpdVal = document.getElementById("fxSpeedVal");
+  if (fxSpdVal && fxMeta.usesSpeed) fxSpdVal.textContent = `${state.matrix.speed} / 255`;
+
+  const bledOn = state.cfg.bledVal > 0;
+  const bledSw = document.getElementById("bledSwitch");
+  if (bledSw) {
+    bledSw.classList.toggle("on", bledOn);
+    bledSw.setAttribute("aria-checked", String(bledOn));
+  }
+  document.querySelectorAll("[data-bled-mode]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.bledMode) === state.cfg.bledMode);
+  });
+  document.querySelectorAll("[data-bled-col]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.bledCol) === state.cfg.bledColor);
+  });
+  const bledVal = document.getElementById("bledValRange");
+  if (bledVal && active !== bledVal) bledVal.value = String(state.cfg.bledVal);
+  const bledValLbl = document.getElementById("bledValLabel");
+  if (bledValLbl) bledValLbl.textContent = `${state.cfg.bledVal} / ${maxBri}`;
+  const bledSpd = document.getElementById("bledSpeedRange");
+  if (bledSpd && active !== bledSpd) bledSpd.value = String(state.cfg.bledSpeed);
+  const bledSpdLbl = document.getElementById("bledSpeedLabel");
+  if (bledSpdLbl && (BLED_MODE_META[state.cfg.bledMode]?.usesSpeed)) {
+    bledSpdLbl.textContent = `${state.cfg.bledSpeed} / 255`;
+  }
+
+  const sledOn = state.cfg.sledVal > 0;
+  const sledSw = document.getElementById("sledSwitch");
+  if (sledSw) {
+    sledSw.classList.toggle("on", sledOn);
+    sledSw.setAttribute("aria-checked", String(sledOn));
+  }
+  document.querySelectorAll("[data-sled-mode]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.sledMode) === state.cfg.sledMode);
+  });
+  document.querySelectorAll("[data-sled-col]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.sledCol) === state.cfg.sledColor);
+  });
+  const sledVal = document.getElementById("sledValRange");
+  if (sledVal && active !== sledVal) sledVal.value = String(state.cfg.sledVal);
+  const sledValLbl = document.getElementById("sledValLabel");
+  if (sledValLbl) sledValLbl.textContent = `${state.cfg.sledVal} / ${maxBri}`;
+  const sledSpd = document.getElementById("sledSpeedRange");
+  if (sledSpd && active !== sledSpd) sledSpd.value = String(state.cfg.sledSpeed);
+  const sledSpdLbl = document.getElementById("sledSpeedLabel");
+  if (sledSpdLbl && (SLED_MODE_META[state.cfg.sledMode]?.usesSpeed)) {
+    sledSpdLbl.textContent = `${state.cfg.sledSpeed} / 255`;
+  }
+}
+
 export function updateFxAnimationFrame(state, timeMs = 0) {
   if (!fxCachedKeyEls || !fxCachedKeyEls.length || !fxCachedKeyEls[0].isConnected) {
     fxCachedKeyEls = Array.from(document.querySelectorAll("#kbFrameEl .kb-key"));

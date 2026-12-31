@@ -109,10 +109,17 @@ export function renderPerKey(state) {
         <span class="mono text-muted" id="pkHoverReadout">${state.pkHoverInfo}</span>
       </div>
 
-      ${renderKeyboardMarkup(state, { interactive: true, dimPlate: state.pkViewMode === "dim", showLed: true, mode: "perkey" })}
+      ${renderKeyboardMarkup(state, {
+        interactive: true,
+        dimPlate: state.pkViewMode === "dim",
+        showLed: true,
+        mode: "perkey",
+        labelSource: "keymap",
+        keymapLayer: state.activeLayer,
+      })}
 
       <div class="field-row" style="flex-wrap:wrap;">
-        <span class="text-muted">Click or drag across the 100 matrix keys to paint. Updates stream directly to RAM and auto-save to flash.</span>
+        <span class="text-muted">Showing Layer ${state.activeLayer} keymap labels + Per-Key LEDs only. Click or drag to paint; auto-saves to flash ~6 s later.</span>
         <span class="mono text-muted" id="pkPaintedCount">${countFilledKeys(layerObj)} / 100 keys painted</span>
       </div>
     </section>
@@ -153,19 +160,19 @@ export function renderPerKey(state) {
             <span class="text-secondary">Layer blend mode (Profile ${state.activeProfile}, Layer ${state.activeLayer})</span>
             <div class="seg" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr);">
               ${[
-                { id: "inherit", label: "Inherit global" },
-                { id: "transparent", label: "Transparent overlay" },
-                { id: "opaque", label: "Opaque" },
+                { id: "inherit", label: `Inherit (${state.cfg.perKeyOpaque ? "Opaque" : "Transparent"})` },
+                { id: "transparent", label: "Transparent (over fx)" },
+                { id: "opaque", label: "Opaque (only painted)" },
               ].map((m) => `
                 <button class="seg-btn ${layerObj.mode === m.id ? "active" : ""}" data-layer-mode="${m.id}" type="button">${m.label}</button>
               `).join("")}
             </div>
             <div class="text-muted" id="pkModeHint">
               ${layerObj.mode === "inherit"
-                ? `Inherits global Default Blend (ext_cfg.per_key_opaque = ${globalOpaqueLabel}).`
+                ? `Follows Global default blend below (currently ${globalOpaqueLabel}).`
                 : layerObj.mode === "transparent"
-                  ? "RGB(0,0,0) keys let the running QMK matrix animation show through."
-                  : "RGB(0,0,0) keys stay dark, replacing the running QMK matrix animation on this layer."}
+                  ? "Always transparent: unpainted keys let the running QMK matrix animation show through."
+                  : "Always opaque: unpainted keys turn off (black), leaving only painted keys lit on this layer."}
             </div>
           </div>
 
@@ -391,7 +398,7 @@ export function bindPerKey(app) {
     };
   });
 
-  document.querySelectorAll("#kbFrameEl [data-bled-idx], #kbFrameEl [data-sled-slot]").forEach((el) => {
+  document.querySelectorAll("#kbFrameEl [data-bled-bar], #kbFrameEl [data-sled-slot]").forEach((el) => {
     el.onmouseenter = () => {
       state.pkHoverInfo = "BLED/SLED follow ext_cfg (not per-key in 0xFB v1)";
       if (hoverOut) hoverOut.textContent = state.pkHoverInfo;

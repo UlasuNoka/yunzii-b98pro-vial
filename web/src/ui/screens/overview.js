@@ -1,16 +1,33 @@
 import { DEVS_LABELS, HW_SPEC, IND_MODE_NAMES, REACT_MODE_NAMES } from "../../data/firmware_defs.js";
 import { LED_FLAG_ALL, LED_FLAG_NONE } from "../../protocol/proto_fb.js";
+import { VIALRGB_EFFECT_NAMES } from "../../protocol/vialrgb.js";
 import {
   countValidFlashSlots,
   formatUptime,
   getActiveTheme,
-  getLiveBledColors,
-  getLiveSledColors,
   isConnected,
   persistPrefs,
 } from "../../state/store.js";
 import { bindOfflineBanner, renderOfflineBanner, showToast } from "../chrome.js";
+import {
+  FX_KEY_COUNT,
+  applyAuxBarFrames,
+  applyBoardLedFrame,
+  computeCompositeKeyFrame,
+} from "../fx_preview.js";
 import { renderKeyboardMarkup } from "../keyboard_view.js";
+
+const OV_FRAME_BUF = new Uint8Array(FX_KEY_COUNT * 3);
+const OV_LAST_CACHE = new Int32Array(FX_KEY_COUNT);
+let ovCachedKeyEls = null;
+
+function buildOverviewLayerSummary(state) {
+  const activeLayer = state.telemetry?.activeLayer ?? 0;
+  const fxName = VIALRGB_EFFECT_NAMES[state.matrix.mode] || `#${state.matrix.mode}`;
+  const matrixOn = state.matrix.flags !== LED_FLAG_NONE;
+  const pkPart = state.cfg.perKeyEnable ? `Per-Key P${state.cfg.perKeyProfile}` : "Per-Key Off";
+  return `Composite: Keymap L${activeLayer} + ${matrixOn ? fxName : "Matrix Off"} + ${pkPart} + BLED/SLED`;
+}
 
 function buildLockChips(tel) {
   const locks = tel?.locks || {
@@ -58,6 +75,7 @@ export function renderOverview(state) {
   const lockChips = buildLockChips(tel);
   const usbDisabledAttr = conn ? "" : `disabled title="Connect via USB cable or enable Demo mode"`;
   const batSub = buildBatterySub(conn, tel);
+  const activeLayer = tel?.activeLayer ?? 0;
 
   return `
     <div class="page-header">
@@ -92,7 +110,7 @@ export function renderOverview(state) {
       </div>
       <div class="stat-card">
         <div class="stat-label">Per-Key state</div>
-        <div class="stat-figure tabular" id="ovPkStateVal">P${state.cfg.perKeyProfile} · L${tel?.activeLayer ?? state.activeLayer}</div>
+        <div class="stat-figure tabular" id="ovPkStateVal">P${state.cfg.perKeyProfile} · L${activeLayer}</div>
         <div class="stat-sub" id="ovPkStateSub">${validSlots} / ${totalSlots} valid flash slots · ${state.cfg.perKeyEnable ? "PK On" : "PK Off"}</div>
       </div>
       <div class="stat-card">
@@ -102,13 +120,13 @@ export function renderOverview(state) {
       </div>
     </section>
 
-    <!-- Asymmetric 8/4 Split: Live Board + External Flash & Protocol Metadata -->
+    <!-- Asymmetric 8/4 Split: Live Composite Board + External Flash & Protocol Metadata -->
     <section class="split-8-4">
       <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
-        <div class="card-head" style="margin-bottom:0">
+        <div class="card-head" style="margin-bottom:0;flex-wrap:wrap;">
           <div>
             <h2 class="card-title">Live keyboard model</h2>
-            <div class="card-sub">98% ANSI (6x19, 100 keys + encoder [3,18] + 2 BLED + 5 SLED)</div>
+            <div class="card-sub" id="ovCompositeSub">${buildOverviewLayerSummary(state)}</div>
           </div>
           <div class="row-8">
             <span class="quiet-tag mono">${th.name}</span>
@@ -117,7 +135,14 @@ export function renderOverview(state) {
           </div>
         </div>
 
-        ${renderKeyboardMarkup(state, { interactive: false, dimPlate: false, showLed: state.cfg.perKeyEnable, mode: "overview" })}
+        ${renderKeyboardMarkup(state, {
+          interactive: false,
+          dimPlate: false,
+          showLed: false,
+          mode: "overview",
+          labelSource: "keymap",
+          keymapLayer: activeLayer,
+        })}
 
         <!-- Quick Hardware Switches Row -->
         <div style="border-top:1px solid var(--hairline);padding-top:10px;" class="row-12">
@@ -237,6 +262,26 @@ export function renderOverview(state) {
   `;
 }
 
+export function updateOverviewAnimationFrame(state, timeMs = 0) {
+  if (!ovCachedKeyEls || !ovCachedKeyEls.length || !ovCachedKeyEls[0].isConnected) {
+    ovCachedKeyEls = Array.from(document.querySelectorAll("#kbFrameEl .kb-key"));
+    OV_LAST_CACHE.fill(-1);
+  }
+  if (ovCachedKeyEls.length) {
+    const pIdx = Math.max(0, Math.min(state.profiles.length - 1, state.cfg.perKeyProfile || 0));
+    const lIdx = Math.max(0, Math.min(5, state.telemetry?.activeLayer ?? 0));
+    const layerObj = state.profiles[pIdx]?.layers?.[lIdx] || null;
+    computeCompositeKeyFrame(state, timeMs, {
+      showMatrix: true,
+      showPerKey: Boolean(state.cfg.perKeyEnable),
+      layerObj,
+      outRgb: OV_FRAME_BUF,
+    });
+    applyBoardLedFrame(ovCachedKeyEls, OV_FRAME_BUF, false, OV_LAST_CACHE);
+  }
+  applyAuxBarFrames(state, timeMs);
+}
+
 /**
  * Targeted in-place DOM update for Overview live polling (preserves BT1..BT3 input focus
  * and hover tooltips without rebuilding the Overview tree).
@@ -267,14 +312,12 @@ export function patchOverviewDom(state) {
   setText("ovPkStateSub", `${validSlots} / ${totalSlots} valid flash slots · ${state.cfg.perKeyEnable ? "PK On" : "PK Off"}`);
   setText("ovUptimeVal", formatUptime(tel.uptimeMs));
   setText("ovMatrixMeta", `${tel.rgbVal} / ${info?.maxBrightness ?? 180} · 0x${tel.rgbFlags.toString(16).toUpperCase().padStart(2, "0")}`);
+  setText("ovCompositeSub", buildOverviewLayerSummary(state));
 
   const slotsLbl = document.getElementById("ovValidSlotsLabel");
   if (slotsLbl) slotsLbl.innerHTML = `${validSlots} / ${totalSlots} <span class="text-muted">(${slotsPct}%)</span>`;
   const slotsBar = document.getElementById("ovValidSlotsBar");
   if (slotsBar) slotsBar.style.width = `${slotsPct}%`;
-
-  const capsDot = document.querySelector(".kb-caps-dot");
-  if (capsDot) capsDot.classList.toggle("is-lit", Boolean(tel.locks.caps));
 
   for (const chip of buildLockChips(tel)) {
     const el = document.querySelector(`#ovLockChips [data-lock-key="${chip.id}"]`);
@@ -304,22 +347,15 @@ export function patchOverviewDom(state) {
     pkSw.classList.toggle("on", Boolean(state.cfg.perKeyEnable));
     pkSw.setAttribute("aria-checked", String(Boolean(state.cfg.perKeyEnable)));
   }
-
-  const bledColors = getLiveBledColors(state);
-  document.querySelectorAll("[data-bled-idx]").forEach((el) => {
-    const c = bledColors[Number(el.dataset.bledIdx)];
-    if (c) el.style.background = c;
-  });
-  const sledColors = getLiveSledColors(state);
-  document.querySelectorAll("[data-sled-idx]").forEach((el) => {
-    const c = sledColors[Number(el.dataset.sledIdx)];
-    if (c) el.style.background = c;
-  });
 }
 
 export function bindOverview(app) {
   const { state } = app;
   bindOfflineBanner(app);
+
+  ovCachedKeyEls = Array.from(document.querySelectorAll("#kbFrameEl .kb-key"));
+  OV_LAST_CACHE.fill(-1);
+  app.registerPageCleanup(() => { ovCachedKeyEls = null; });
 
   const cBtn = document.getElementById("ovConnectBtn");
   if (cBtn) cBtn.onclick = () => app.connectWebHid();
@@ -355,4 +391,6 @@ export function bindOverview(app) {
 
   const knob = document.querySelector("[data-knob]");
   if (knob) knob.onclick = () => app.navigate("keymap");
+
+  updateOverviewAnimationFrame(state, 0);
 }

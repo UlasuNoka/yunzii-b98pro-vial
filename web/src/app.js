@@ -25,17 +25,36 @@ import {
   showToast,
   triggerJsonImport,
 } from "./ui/chrome.js";
+import { applyAuxBarFrames } from "./ui/fx_preview.js";
 import { bindActions, renderActions } from "./ui/screens/actions.js";
-import { bindEffects, patchEffectsSaveDom, renderEffects, updateFxAnimationFrame } from "./ui/screens/effects.js";
-import { bindIndicators, patchIndicatorsSaveDom, renderIndicators } from "./ui/screens/indicators.js";
+import {
+  bindEffects,
+  patchEffectsLiveDom,
+  patchEffectsSaveDom,
+  renderEffects,
+  updateFxAnimationFrame,
+} from "./ui/screens/effects.js";
+import {
+  bindIndicators,
+  patchIndicatorsLiveDom,
+  patchIndicatorsSaveDom,
+  renderIndicators,
+} from "./ui/screens/indicators.js";
 import { bindKeymap, renderKeymap } from "./ui/screens/keymap.js";
-import { bindOverview, patchOverviewDom, renderOverview } from "./ui/screens/overview.js";
+import {
+  bindOverview,
+  patchOverviewDom,
+  renderOverview,
+  updateOverviewAnimationFrame,
+} from "./ui/screens/overview.js";
 import { bindPerKey, patchPerKeySyncDom, renderPerKey } from "./ui/screens/perkey.js";
 import { bindQmkSettings, renderQmkSettings } from "./ui/screens/qmk.js";
 import { bindSettings, renderSettings } from "./ui/screens/settings.js";
 import { bindThemeStudio, renderThemeStudio } from "./ui/screens/theme_studio.js";
 
 const PK_AUTOCOMMIT_MS = 6000;
+const ANIM_FRAME_INTERVAL_MS = 35; // ~28 fps keeps live matrix + frosted BLED/SLED smooth and CPU-light
+const ANIMATED_PAGES = new Set(["overview", "effects", "perkey", "keymap", "theme_studio"]);
 
 class StudioApp {
   constructor() {
@@ -48,9 +67,11 @@ class StudioApp {
     this._telemetryTimer = null;
     this._telemetryInFlight = false;
     this._cfgWriteInFlight = false;
+    this._vialWriteInFlight = false;
     this._previewHeartbeatTimer = null;
     this._fxRafId = null;
     this._fxStartMs = 0;
+    this._fxLastDrawMs = 0;
 
     // Throttled live-streaming and auto-commit buffers
     this._pendingPkIndices = new Set();
@@ -72,7 +93,7 @@ class StudioApp {
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) this._stopFxLoop();
-      else if (this.state.page === "effects") this._startFxLoop();
+      else if (ANIMATED_PAGES.has(this.state.page)) this._startFxLoop();
     });
 
     // Silent reconnect if user already granted WebHID permission to this origin
@@ -82,14 +103,26 @@ class StudioApp {
   }
 
   _startFxLoop() {
-    if (this._fxRafId !== null || document.hidden || this.state.page !== "effects") return;
+    if (this._fxRafId !== null || document.hidden || !ANIMATED_PAGES.has(this.state.page)) return;
     if (!this._fxStartMs) this._fxStartMs = performance.now();
+    this._fxLastDrawMs = 0;
     const step = (now) => {
-      if (this.state.page !== "effects" || document.hidden) {
+      const page = this.state.page;
+      if (!ANIMATED_PAGES.has(page) || document.hidden) {
         this._fxRafId = null;
         return;
       }
-      updateFxAnimationFrame(this.state, now - this._fxStartMs);
+      if (!this._fxLastDrawMs || (now - this._fxLastDrawMs) >= ANIM_FRAME_INTERVAL_MS) {
+        this._fxLastDrawMs = now;
+        const elapsed = now - this._fxStartMs;
+        if (page === "effects") {
+          updateFxAnimationFrame(this.state, elapsed);
+        } else if (page === "overview") {
+          updateOverviewAnimationFrame(this.state, elapsed);
+        } else {
+          applyAuxBarFrames(this.state, elapsed);
+        }
+      }
       this._fxRafId = requestAnimationFrame(step);
     };
     this._fxRafId = requestAnimationFrame(step);
@@ -145,17 +178,17 @@ class StudioApp {
     const { page } = this.state;
     if (page === "overview") { container.innerHTML = renderOverview(this.state); bindOverview(this); }
     else if (page === "perkey") { container.innerHTML = renderPerKey(this.state); bindPerKey(this); }
-    else if (page === "effects") {
-      container.innerHTML = renderEffects(this.state);
-      bindEffects(this);
-      this._startFxLoop();
-    }
+    else if (page === "effects") { container.innerHTML = renderEffects(this.state); bindEffects(this); }
     else if (page === "indicators") { container.innerHTML = renderIndicators(this.state); bindIndicators(this); }
     else if (page === "keymap") { container.innerHTML = renderKeymap(this.state); bindKeymap(this); }
     else if (page === "actions") { container.innerHTML = renderActions(this.state); bindActions(this); }
     else if (page === "qmk") { container.innerHTML = renderQmkSettings(this.state); bindQmkSettings(this); }
     else if (page === "theme_studio") { container.innerHTML = renderThemeStudio(this.state); bindThemeStudio(this); }
     else { container.innerHTML = renderSettings(this.state); bindSettings(this); }
+
+    if (ANIMATED_PAGES.has(page)) {
+      this._startFxLoop();
+    }
   }
 
   renderAll() {
@@ -340,12 +373,38 @@ class StudioApp {
     await this.readActivePerKeyLayer({ force: true, silent: true });
   }
 
+  async ensurePerKeySlotLoaded(profile, layer) {
+    if (!this.fb || !isConnected(this.state)) return;
+    const slot = this.state.profiles[profile]?.layers?.[layer];
+    if (!slot || slot.loaded) return;
+    try {
+      const data = await this.fb.perkeyReadLayer(profile, layer);
+      if (data === null) {
+        slot.mode = "inherit";
+        slot.keys = {};
+        slot.flashValid = false;
+      } else {
+        slot.mode = opaqueFlagToMode(data.layerFlags);
+        slot.keys = rgb300ToKeysMap(data.rgb);
+        slot.flashValid = true;
+      }
+      slot.loaded = true;
+    } catch {
+      // Ignore transient flash read errors during background poll.
+    }
+  }
+
   _startTelemetryPolling() {
     clearInterval(this._telemetryTimer);
     this._telemetryTimer = setInterval(async () => {
       if (this._telemetryInFlight || !this.fb || !isConnected(this.state)) return;
       this._telemetryInFlight = true;
       try {
+        const prevLayer = this.state.telemetry?.activeLayer ?? 0;
+        const prevMode = this.state.matrix.mode;
+        const prevBledMode = this.state.cfg.bledMode;
+        const prevSledMode = this.state.cfg.sledMode;
+
         const tel = await this.fb.getTelemetry();
         this.state.telemetry = tel;
         this.state.matrix.flags = tel.rgbFlags;
@@ -359,7 +418,47 @@ class StudioApp {
           if (cfg.bledVal > 0) this.state.lastNonZeroBledVal = cfg.bledVal;
           if (cfg.sledVal > 0) this.state.lastNonZeroSledVal = cfg.sledVal;
         }
-        this._patchLiveTelemetryDom();
+
+        const vialBusy = this._vialWriteInFlight
+          || Boolean(this._vialThrottleTimer)
+          || Boolean(this._vialSaveTimer);
+        if (!vialBusy && this.vialRgb) {
+          try {
+            const curMode = await this.vialRgb.getMode();
+            if (curMode.mode !== 0) {
+              this.state.matrix.mode = curMode.mode;
+            }
+            this.state.matrix.speed = curMode.speed;
+            this.state.matrix.hue = curMode.hue;
+            this.state.matrix.sat = curMode.sat;
+            this.state.matrix.val = curMode.val;
+          } catch {
+            // Keep last matrix state if VialRGB endpoint is briefly busy.
+          }
+        }
+
+        if (this.state.cfg.perKeyEnable && (this.state.page === "overview")) {
+          await this.ensurePerKeySlotLoaded(this.state.cfg.perKeyProfile, tel.activeLayer);
+        }
+
+        const modeStructChanged = (
+          prevMode !== this.state.matrix.mode
+          || prevBledMode !== this.state.cfg.bledMode
+          || prevSledMode !== this.state.cfg.sledMode
+        );
+        const layerChanged = prevLayer !== tel.activeLayer;
+        const activeTag = document.activeElement?.tagName;
+        const userInteracting = activeTag === "INPUT" || activeTag === "SELECT" || activeTag === "TEXTAREA";
+
+        if (this.state.page === "effects" && (modeStructChanged || layerChanged) && !userInteracting) {
+          patchChromeLive(this.state);
+          this.renderPage();
+        } else if (this.state.page === "overview" && layerChanged && !userInteracting) {
+          patchChromeLive(this.state);
+          this.renderPage();
+        } else {
+          this._patchLiveTelemetryDom();
+        }
       } catch {
         // Transient timeout; disconnect handler covers physical unplug.
       } finally {
@@ -375,6 +474,10 @@ class StudioApp {
       patchOverviewDom(this.state);
     } else if (this.state.page === "perkey") {
       patchPerKeySyncDom(this.state);
+    } else if (this.state.page === "effects") {
+      patchEffectsLiveDom(this.state);
+    } else if (this.state.page === "indicators") {
+      patchIndicatorsLiveDom(this.state);
     }
   }
 
@@ -394,6 +497,7 @@ class StudioApp {
     this._telemetryTimer = null;
     this._telemetryInFlight = false;
     this._cfgWriteInFlight = false;
+    this._vialWriteInFlight = false;
     this._previewHeartbeatTimer = null;
     this._pkFlushTimer = null;
     this._pkAutoCommitTimer = null;
@@ -499,6 +603,7 @@ class StudioApp {
   async pushVialRgbLive() {
     if (!this.vialRgb || !isConnected(this.state)) return;
     const m = this.state.matrix;
+    this._vialWriteInFlight = true;
     try {
       await this.vialRgb.setMode({
         mode: m.mode,
@@ -509,6 +614,8 @@ class StudioApp {
       });
     } catch (err) {
       showToast(err.message || "VialRGB update failed");
+    } finally {
+      this._vialWriteInFlight = false;
     }
   }
 
