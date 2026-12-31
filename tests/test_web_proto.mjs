@@ -47,10 +47,11 @@ import {
 } from "../web/src/data/themes.js";
 import { KEY_BY_ID } from "../web/src/data/geometry.js";
 import {
-  FX_GRID_COLS,
-  FX_GRID_COUNT,
-  FX_GRID_ROWS,
-  computeEffectFrame,
+  FX_KEY_COUNT,
+  computeBledFrame,
+  computeCompositeKeyFrame,
+  computeMatrixKeyFrame,
+  computeSledFrame,
 } from "../web/src/ui/fx_preview.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +83,8 @@ test("KB_KEYS geometry matches keyboards/hfdkb/si2911/keyboard.json rgb_matrix.l
     assert.equal(KB_KEYS[i].idx, i);
     assert.equal(KB_KEYS[i].row, rgbKeys[i].matrix[0], `Row mismatch at LED ${i}`);
     assert.equal(KB_KEYS[i].col, rgbKeys[i].matrix[1], `Col mismatch at LED ${i}`);
+    assert.equal(KB_KEYS[i].lx, rgbKeys[i].x, `LED X mismatch at LED ${i}`);
+    assert.equal(KB_KEYS[i].ly, rgbKeys[i].y, `LED Y mismatch at LED ${i}`);
   }
 });
 
@@ -308,13 +311,22 @@ test("Effect, BLED, and SLED control gating metadata covers all compiled modes a
   ]);
 });
 
-test("fx_preview computeEffectFrame renders valid 20x6 RGB buffers across all 18 compiled modes", () => {
-  assert.equal(FX_GRID_COLS, 20);
-  assert.equal(FX_GRID_ROWS, 6);
-  assert.equal(FX_GRID_COUNT, 120);
+test("fx_preview computes exact 100-key QMK matrix frames, layered composites, and frosted BLED/SLED bars", () => {
+  assert.equal(FX_KEY_COUNT, 100);
 
   const mkState = (mode, overrides = {}) => ({
     info: { maxBrightness: 180 },
+    cfg: {
+      bledMode: 0,
+      bledColor: 5,
+      bledVal: 180,
+      bledSpeed: 128,
+      sledMode: 0,
+      sledColor: 0,
+      sledVal: 180,
+      sledSpeed: 128,
+      perKeyOpaque: false,
+    },
     matrix: {
       mode,
       hue: 16,
@@ -326,28 +338,73 @@ test("fx_preview computeEffectFrame renders valid 20x6 RGB buffers across all 18
     },
   });
 
-  // Direct (#1) and Matrix Off must produce an all-zero buffer.
-  const directBuf = computeEffectFrame(mkState(1), 500);
-  assert.equal(directBuf.length, FX_GRID_COUNT * 3);
+  // Direct (#1) and Matrix Off must produce an all-zero 300-byte buffer.
+  const directBuf = computeMatrixKeyFrame(mkState(1), 500);
+  assert.equal(directBuf.length, FX_KEY_COUNT * 3);
   assert.equal(directBuf.every((b) => b === 0), true);
 
-  const offBuf = computeEffectFrame(mkState(6, { flags: LED_FLAG_NONE }), 500);
+  const offBuf = computeMatrixKeyFrame(mkState(6, { flags: LED_FLAG_NONE }), 500);
   assert.equal(offBuf.every((b) => b === 0), true);
 
-  // Every other compiled effect must produce lit pixels (and perceptually bright orange on Breathing/Solid).
+  // Every other compiled effect must produce vivid RGB across the 100 physical LEDs.
   for (const fx of B98_VIALRGB_EFFECTS) {
     if (fx.id === 1) continue;
-    const buf = computeEffectFrame(mkState(fx.id), 650);
-    assert.equal(buf.length, FX_GRID_COUNT * 3);
+    const buf = computeMatrixKeyFrame(mkState(fx.id), 650);
+    assert.equal(buf.length, FX_KEY_COUNT * 3);
     const maxChannel = buf.reduce((m, b) => (b > m ? b : m), 0);
     assert.ok(maxChannel > 40, `Expected visible RGB output for mode #${fx.id} (${fx.name}), got max=${maxChannel}`);
   }
 
-  // Solid Color (#2) at 75% brightness should stay perceptually bright (V > 200 on dominant channel).
-  const solidBuf = computeEffectFrame(mkState(2, { hue: 0, sat: 255, val: 135 }), 0);
+  // Dual Beacon (#21) keeps uniform full brightness across all 100 keys (pure hue plane, no dark V modulation).
+  const beaconBuf = computeMatrixKeyFrame(mkState(21, { hue: 0, sat: 255, val: 180 }), 400);
+  for (let i = 0; i < FX_KEY_COUNT; i++) {
+    const peak = Math.max(beaconBuf[i * 3], beaconBuf[i * 3 + 1], beaconBuf[i * 3 + 2]);
+    assert.ok(peak >= 240, `Dual Beacon LED ${i} should maintain full V, got peak=${peak}`);
+  }
+
+  // Solid Color (#2) at 75% brightness stays perceptually bright (V > 210 on dominant channel).
+  const solidBuf = computeMatrixKeyFrame(mkState(2, { hue: 0, sat: 255, val: 135 }), 0);
   assert.ok(solidBuf[0] >= 210, `Expected bright perceptual red >= 210, got ${solidBuf[0]}`);
   assert.equal(solidBuf[1], 0);
   assert.equal(solidBuf[2], 0);
+
+  // Composite sandwich: Transparent keeps matrix background, Opaque blanks unpainted keys.
+  const st = mkState(2, { hue: 170, sat: 255, val: 180 }); // blue background
+  const layerTrans = { mode: "transparent", flashValid: true, keys: { k_0_0: "#FF0000" } };
+  const compTrans = computeCompositeKeyFrame(st, 0, { showMatrix: true, showPerKey: true, layerObj: layerTrans });
+  assert.deepEqual(Array.from(compTrans.slice(0, 3)), [255, 0, 0]);
+  assert.ok(compTrans[5] > 200, "Transparent overlay must preserve blue matrix background on unpainted key 1");
+
+  const layerOpaque = { mode: "opaque", flashValid: true, keys: { k_0_0: "#00FF00" } };
+  const compOpaque = computeCompositeKeyFrame(st, 0, { showMatrix: true, showPerKey: true, layerObj: layerOpaque });
+  assert.deepEqual(Array.from(compOpaque.slice(0, 3)), [0, 255, 0]);
+  assert.deepEqual(Array.from(compOpaque.slice(3, 6)), [0, 0, 0]);
+
+  // Inherit follows global ext_cfg.perKeyOpaque.
+  st.cfg.perKeyOpaque = true;
+  const layerInherit = { mode: "inherit", flashValid: true, keys: { k_0_0: "#FFFFFF" } };
+  const compInherit = computeCompositeKeyFrame(st, 0, { showMatrix: true, showPerKey: true, layerObj: layerInherit });
+  assert.deepEqual(Array.from(compInherit.slice(3, 6)), [0, 0, 0]);
+
+  // Frosted BLED (4 modes) & SLED (5 modes) bars produce valid CSS linear gradients.
+  for (let bm = 0; bm < 4; bm++) {
+    st.cfg.bledMode = bm;
+    const bf = computeBledFrame(st, 350);
+    assert.equal(bf.colors.length, 2);
+    assert.equal(bf.lit, true);
+    assert.ok(bf.gradient.startsWith("linear-gradient(90deg,"));
+  }
+  for (let sm = 0; sm < 5; sm++) {
+    st.cfg.sledMode = sm;
+    const sf = computeSledFrame(st, 350);
+    assert.equal(sf.colors.length, 5);
+    assert.equal(sf.lit, true);
+    assert.ok(sf.gradient.startsWith("linear-gradient(90deg,"));
+  }
+  st.cfg.bledVal = 0;
+  st.cfg.sledVal = 0;
+  assert.equal(computeBledFrame(st, 0).lit, false);
+  assert.equal(computeSledFrame(st, 0).lit, false);
 });
 
 test("Palettes and themes invariants hold", () => {

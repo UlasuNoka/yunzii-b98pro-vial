@@ -10,12 +10,11 @@ import {
 import {
   getActiveLayerObj,
   getActiveTheme,
-  getLiveBledColors,
-  getLiveSledColors,
 } from "../state/store.js";
+import { computeBledFrame, computeSledFrame } from "./fx_preview.js";
 import { ICONS, catKnobSvg } from "./icons.js";
 
-function buildKeyInnerMarkup({ style, displayLabel, art, noveltyDot, ledColor, dimPlate }) {
+function buildKeyInnerMarkup({ style, displayLabel, art, noveltyDot, ledColor, reserveLedBar, dimPlate }) {
   const safeLabel = escapeHtml(displayLabel);
   const noveltyHtml = (!dimPlate && noveltyDot)
     ? `<span class="kb-novelty-dot" style="background:${noveltyDot};"></span>`
@@ -23,7 +22,7 @@ function buildKeyInnerMarkup({ style, displayLabel, art, noveltyDot, ledColor, d
   const faceHtml = (!dimPlate && art)
     ? `<img class="kb-cap-art" src="${art}" alt="${safeLabel}" draggable="false" />`
     : `<span class="kb-key-label">${safeLabel}</span>${noveltyHtml}`;
-  const ledBar = ledColor
+  const ledBar = (ledColor || reserveLedBar)
     ? `<span class="kb-key-led-bar" style="background:var(--cap-led);"></span>`
     : "";
 
@@ -121,15 +120,52 @@ export function patchThemeKeyElement(el, key, theme, isSelected = false) {
     art: cap.art,
     noveltyDot: cap.noveltyDot,
     ledColor: null,
+    reserveLedBar: false,
     dimPlate: false,
   });
 }
 
-export function renderKeyboardMarkup(state, { interactive = false, dimPlate = false, showLed = true, mode = "overview" }) {
+function resolveKeymapLabel(state, layerIdx, key) {
+  const layer = state.keymap?.[layerIdx];
+  if (!layer) return key.label;
+  const code = layer.keys[key.id];
+  if (!code || code === "KC_TRNS") {
+    if (layerIdx === 0) return key.label;
+    return "▽";
+  }
+  return keycodeDisplayLabel(code);
+}
+
+export function renderKeyboardMarkup(
+  state,
+  {
+    interactive = false,
+    dimPlate = false,
+    showLed = true,
+    mode = "overview",
+    labelSource = null,
+    keymapLayer = null,
+  } = {}
+) {
   const layerObj = getActiveLayerObj(state);
-  const kmLayerObj = state.keymap[state.kmLayer];
   const isKeymap = mode === "keymap";
   const isThemeStudio = mode === "theme";
+  const isEffects = mode === "effects";
+  const isOverview = mode === "overview";
+  const isLiveAnimated = isOverview || isEffects;
+
+  // Layered responsibility: Keymap, Per-Key, Effects & Overview show active keymap bindings;
+  // Theme Studio shows physical printed cap legends and custom artwork.
+  const effectiveLabelSource = labelSource || (isThemeStudio ? "physical" : "keymap");
+  const effectiveKmLayer = keymapLayer !== null
+    ? keymapLayer
+    : isKeymap
+      ? state.kmLayer
+      : mode === "perkey"
+        ? state.activeLayer
+        : (state.telemetry?.activeLayer ?? 0);
+  const kmLayerObj = state.keymap[Math.max(0, Math.min(state.keymap.length - 1, effectiveKmLayer))] || state.keymap[0];
+
   const toPctX = (u) => ((u / BOARD_WIDTH_U) * 100).toFixed(4) + "%";
   const toPctY = (r) => ((r / BOARD_HEIGHT_U) * 100).toFixed(4) + "%";
   const pad = 0.09;
@@ -141,17 +177,20 @@ export function renderKeyboardMarkup(state, { interactive = false, dimPlate = fa
 
   const keysHtml = KB_KEYS.map((k) => {
     const vis = getKeyVisualStyle(k, layerObj, th, dimPlate);
-    const ledColor = (!isKeymap && !isThemeStudio && showLed) ? vis.led : null;
-    const selectedZone = !isKeymap && !isThemeStudio && interactive && state.pkSelectedZone && k.zone === state.pkSelectedZone;
+    const ledColor = (!isKeymap && !isThemeStudio && !isEffects && showLed) ? vis.led : null;
+    const selectedZone = !isKeymap && !isThemeStudio && !isEffects && interactive && state.pkSelectedZone && k.zone === state.pkSelectedZone;
     const tsSelected = isThemeStudio && state.tsSelectedKeyId === k.id;
-    const kmCode = isKeymap ? (kmLayerObj.keys[k.id] || "KC_TRNS") : null;
+    const kmCode = kmLayerObj.keys[k.id] || "KC_TRNS";
     const kmSelected = isKeymap && state.kmSelectedTarget === k.id;
-    const kmTrns = isKeymap && kmCode === "KC_TRNS";
+    const kmTrns = (isKeymap || (effectiveLabelSource === "keymap" && effectiveKmLayer > 0)) && kmCode === "KC_TRNS";
 
-    // Keymap always surfaces real QMK keycodes without artisan artwork or novelty dot overlap.
-    const displayLabel = isKeymap ? keycodeDisplayLabel(kmCode) : vis.label;
-    const effectiveArt = (isKeymap || dimPlate) ? null : vis.art;
-    const effectiveDot = (isKeymap || dimPlate) ? null : vis.noveltyDot;
+    const displayLabel = effectiveLabelSource === "keymap"
+      ? (isKeymap ? keycodeDisplayLabel(kmCode) : resolveKeymapLabel(state, effectiveKmLayer, k))
+      : vis.label;
+
+    // Suppress artisan/novelty artwork whenever keymap bindings or dimmed plate take precedence.
+    const effectiveArt = (effectiveLabelSource === "keymap" || dimPlate) ? null : vis.art;
+    const effectiveDot = (effectiveLabelSource === "keymap" || dimPlate) ? null : vis.noveltyDot;
     const effectiveStyle = dimPlate ? "solid" : vis.style;
 
     const left = toPctX(k.x + pad / 2);
@@ -177,7 +216,9 @@ export function renderKeyboardMarkup(state, { interactive = false, dimPlate = fa
       ? `[${k.row},${k.col}] ${k.label} -> ${kmCode}`
       : isThemeStudio
         ? `[${k.row},${k.col}] ${vis.label} · ${vis.bg} (${vis.style})`
-        : `[${k.row},${k.col}] ${vis.label}${ledColor ? " · " + ledColor : ""}`;
+        : isEffects
+          ? `[${k.row},${k.col}] ${displayLabel} · LED(${k.lx},${k.ly})`
+          : `[${k.row},${k.col}] ${displayLabel}${ledColor ? " · " + ledColor : ""}`;
 
     const innerHtml = buildKeyInnerMarkup({
       style: effectiveStyle,
@@ -185,6 +226,7 @@ export function renderKeyboardMarkup(state, { interactive = false, dimPlate = fa
       art: effectiveArt,
       noveltyDot: effectiveDot,
       ledColor,
+      reserveLedBar: isLiveAnimated,
       dimPlate,
     });
 
@@ -194,7 +236,7 @@ export function renderKeyboardMarkup(state, { interactive = false, dimPlate = fa
         data-key-id="${k.id}"
         data-key-idx="${k.idx}"
         data-key-style="${effectiveStyle}"
-        data-key-meta="${escapeHtml(`[${k.row},${k.col}] ${vis.label}`)}"
+        data-key-meta="${escapeHtml(`[${k.row},${k.col}] ${displayLabel}`)}"
         style="${styleVars}"
         title="${escapeHtml(titleText)}"
       >
@@ -238,31 +280,30 @@ export function renderKeyboardMarkup(state, { interactive = false, dimPlate = fa
     </div>
   `;
 
-  const sledColors = getLiveSledColors(state);
-  const auxHint = mode === "perkey" ? " (ext_cfg preview · not per-key in 0xFB v1)" : " (ext_cfg)";
+  const sledFrame = computeSledFrame(state, 0);
+  const auxHint = mode === "perkey" ? " (ext_cfg · not per-key in 0xFB v1)" : " (ext_cfg)";
+  const sledStyle = `background:${sledFrame.gradient};box-shadow:${sledFrame.lit ? `0 0 8px ${sledFrame.glow}, inset 0 1px 1px rgba(255,255,255,0.34)` : "inset 0 1px 2px rgba(0,0,0,0.45)"};`;
   const sledHtml = `
     <div
       class="kb-sled-slot"
       data-sled-slot="1"
-      data-key-meta="SLED · Cat badge (${th.kb.detail}, 5 LED)${auxHint}"
+      data-key-meta="SLED · Cat badge (${th.kb.detail}, 5 LED frosted)${auxHint}"
       style="left:${toPctX(15.29)};top:${toPctY(4.56)};width:${toPctX(0.92)};height:${toPctY(0.88)};"
-      title="SLED · 5-LED Cat Badge ${th.kb.detail}${auxHint}"
+      title="SLED · 5-LED Frosted Cat Strip${auxHint}"
     >
       <span class="kb-sled-cat">${catKnobSvg(16)}</span>
-      <div class="kb-sled-dots">
-        ${sledColors.map((hex, i) => `<span class="kb-sled-dot" data-sled-idx="${i}" style="background:${hex};"></span>`).join("")}
-      </div>
+      <span class="kb-sled-bar" data-sled-bar="1" style="${sledStyle}"></span>
     </div>
   `;
 
-  const bledColors = getLiveBledColors(state);
+  const bledFrame = computeBledFrame(state, 0);
+  const bledStyle = `background:${bledFrame.gradient};box-shadow:${bledFrame.lit ? `0 0 8px ${bledFrame.glow}, inset 0 1px 1px rgba(255,255,255,0.34)` : "inset 0 1px 2px rgba(0,0,0,0.45)"};`;
   const capsLit = Boolean(state.telemetry?.locks?.caps);
   const bledRow = `
     <div class="kb-bled-row">
-      <div class="kb-bled-housing" style="color:${caseInk};" title="BLED Type-C 2 LED${auxHint}">
-        <span class="mono">BLED · Type-C (2 LED)${mode === "perkey" ? " · ext_cfg" : ""}</span>
-        <span class="kb-led-pill" data-bled-idx="0" style="background:${bledColors[0]}" title="BLED 0${auxHint}"></span>
-        <span class="kb-led-pill" data-bled-idx="1" style="background:${bledColors[1]}" title="BLED 1${auxHint}"></span>
+      <div class="kb-bled-housing" style="color:${caseInk};" title="BLED Type-C 2-LED frosted strip${auxHint}">
+        <span class="mono">BLED · Type-C${mode === "perkey" ? " · ext_cfg" : ""}</span>
+        <span class="kb-bled-bar" data-bled-bar="1" style="${bledStyle}" title="BLED frosted diffuser (2 LED)${auxHint}"></span>
       </div>
       <span class="mono" style="font-size:clamp(9px,1cqi,11px);color:${caseInk};opacity:${isKeymap && state.kmOrbitOpen ? 0 : 0.78};transition:opacity 120ms var(--ease);white-space:nowrap;">
         YUNZII B98 PRO · 6x19 · 100 keys + [3,18]
@@ -273,9 +314,9 @@ export function renderKeyboardMarkup(state, { interactive = false, dimPlate = fa
   return `
     <div class="kb-stage">
       <div class="kb-frame ${dimPlate ? "dim-plate" : ""}" id="kbFrameEl">
-        <span class="kb-caps-dot ${capsLit ? "is-lit" : ""}" title="Caps Lock indicator (pin B10)"></span>
         ${bledRow}
         <div class="kb-plate-well" style="--kb-plate-bg:${plateBg};">
+          <span class="kb-caps-dot ${capsLit ? "is-lit" : ""}" title="Caps Lock LED (pin B10)"></span>
           <div class="kb-plate">
             ${keysHtml}
             ${knobHtml}

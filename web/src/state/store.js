@@ -158,6 +158,7 @@ export function createStore() {
     pkTool: "brush", // brush | eraser | eyedropper | fill
     pkColor: "#F08C4B",
     pkViewMode: "keycaps", // keycaps | dim
+    fxViewMode: "keycaps", // keycaps | dim
     pkSelectedZone: null,
     pkHoverInfo: "Hover a key to inspect matrix coordinates",
     pkLivePreview: false,

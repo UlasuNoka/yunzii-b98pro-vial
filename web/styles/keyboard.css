@@ -74,16 +74,28 @@ html[data-mode="dark"] .kb-frame:not(.dim-plate) {
   color: #a1a1a6;
 }
 
-.kb-led-pill {
-  width: clamp(12px, 1.65cqi, 18px);
-  height: clamp(5px, 0.7cqi, 7px);
-  border-radius: 3px;
-  border: 1px solid rgba(0, 0, 0, 0.34);
+.kb-bled-bar {
+  position: relative;
+  width: clamp(34px, 4.4cqi, 54px);
+  height: clamp(6px, 0.78cqi, 8px);
+  border-radius: 999px;
+  background: #1c1c20;
+  border: 1px solid rgba(0, 0, 0, 0.36);
+  overflow: hidden;
   cursor: pointer;
   transition: transform var(--dur-fast) var(--ease);
 }
 
-.kb-led-pill:hover { transform: scale(1.12); }
+.kb-bled-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.04) 55%, rgba(0, 0, 0, 0.22) 100%);
+  pointer-events: none;
+}
+
+.kb-bled-bar:hover { transform: scaleY(1.16); }
 
 .kb-plate-well {
   position: relative;
@@ -112,25 +124,34 @@ html[data-mode="dark"] .kb-frame:not(.dim-plate) .kb-plate-well {
   aspect-ratio: 20.5 / 6.5;
 }
 
+/* Physical Caps Lock capsule LED (pin B10) centered vertically beside CapsLk (Row 3: y=3.5..4.5 -> 61.54%) */
 .kb-caps-dot {
   position: absolute;
-  left: 0.78cqi;
-  top: 59.5%;
-  width: clamp(2.5px, 0.32cqi, 4px);
-  height: clamp(8px, 1.15cqi, 12px);
-  border-radius: 2px;
-  background: rgba(24, 21, 24, 0.40);
+  left: -1.16cqi;
+  top: 61.54%;
+  width: clamp(3px, 0.34cqi, 4.2px);
+  height: clamp(9px, 1.25cqi, 13px);
+  border-radius: 999px;
+  background: rgba(24, 21, 24, 0.36);
+  border: 0.5px solid rgba(0, 0, 0, 0.32);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.45);
   transform: translateY(-50%);
   pointer-events: none;
+  transition: background 140ms var(--ease), box-shadow 140ms var(--ease), border-color 140ms var(--ease);
 }
 
 html[data-mode="dark"] .kb-caps-dot,
 .kb-frame.dim-plate .kb-caps-dot {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .kb-caps-dot.is-lit {
-  background: var(--accent);
+  background: #f6fbff;
+  border-color: #ffffff;
+  box-shadow:
+    0 0 9px rgba(226, 242, 255, 0.95),
+    0 0 3px #ffffff;
 }
 
 .kb-key {
@@ -281,6 +302,16 @@ html[data-mode="dark"] .kb-caps-dot,
   border: 1px solid rgba(18, 16, 18, 0.34);
   pointer-events: none;
   z-index: 4;
+}
+
+.kb-key:not(.has-led) > .kb-key-led-bar {
+  display: none;
+}
+
+.kb-key.style-solid.has-led {
+  box-shadow:
+    inset 0 -2px 0 rgba(0, 0, 0, 0.16),
+    0 0 6px var(--cap-led-glow, transparent);
 }
 
 .kb-key.style-pudding .kb-key-led-bar {
@@ -480,20 +511,23 @@ html[data-mode="dark"] .kb-caps-dot,
 
 .kb-sled-cat svg { width: 100%; height: 100%; }
 
-.kb-sled-dots {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 0.15cqi;
+.kb-sled-bar {
+  position: relative;
   width: 100%;
-  padding: 0.16cqi 0.2cqi;
-  border-radius: clamp(2px, 0.3cqi, 3.5px);
-  background: rgba(18, 16, 18, 0.86);
-  border: 0.5px solid rgba(0, 0, 0, 0.35);
+  height: clamp(5px, 0.68cqi, 7.5px);
+  border-radius: 999px;
+  background: #1c1c20;
+  border: 0.5px solid rgba(0, 0, 0, 0.40);
+  overflow: hidden;
 }
 
-.kb-sled-dot {
-  height: clamp(3px, 0.44cqi, 4.5px);
-  border-radius: 1.5px;
+.kb-sled-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.04) 55%, rgba(0, 0, 0, 0.24) 100%);
+  pointer-events: none;
 }
 
 .kb-frame.dim-plate .kb-sled-slot {

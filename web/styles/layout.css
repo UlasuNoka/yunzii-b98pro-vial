@@ -581,36 +581,35 @@
   outline-offset: 2px;
 }
 
-/* Effects & Indicators previews */
+/* Effects & Indicators frosted diffuser strips */
 .led-preview-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #171719;
-  border: 1px solid var(--hairline-strong);
-}
-
-.led-node {
-  flex: 1;
-  height: 14px;
-  border-radius: 4px;
-  transition: background 180ms var(--ease), opacity 180ms var(--ease);
-}
-
-.effect-preview-frame {
+  gap: 10px;
+  padding: 11px 14px;
   border-radius: 10px;
   background: #141417;
   border: 1px solid var(--hairline-strong);
-  overflow: hidden;
-  line-height: 0;
 }
 
-.effect-preview-canvas {
-  display: block;
-  width: 100%;
-  height: clamp(124px, 14vw, 152px);
+.led-frosted-bar {
+  position: relative;
+  flex: 1;
+  height: 16px;
+  border-radius: 999px;
+  background: #1c1c20;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.led-frosted-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.05) 52%, rgba(0, 0, 0, 0.26) 100%);
+  pointer-events: none;
 }
 
 .test-keycap-btn {

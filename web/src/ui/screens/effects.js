@@ -10,18 +10,26 @@ import { hexToQmkHs } from "../../data/themes.js";
 import { LED_FLAG_ALL, LED_FLAG_NONE } from "../../protocol/proto_fb.js";
 import { getVialRgbEffectMeta } from "../../protocol/vialrgb.js";
 import {
-  getLiveBledColors,
-  getLiveSledColors,
   getMatrixColorHex,
   isConnected,
 } from "../../state/store.js";
 import { bindOfflineBanner, renderOfflineBanner } from "../chrome.js";
-import { FX_GRID_COUNT, computeEffectFrame, drawEffectCanvas } from "../fx_preview.js";
+import {
+  FX_KEY_COUNT,
+  applyAuxBarFrames,
+  applyBoardLedFrame,
+  computeBledFrame,
+  computeMatrixKeyFrame,
+  computeSledFrame,
+} from "../fx_preview.js";
 import { catKnobSvg } from "../icons.js";
+import { renderKeyboardMarkup } from "../keyboard_view.js";
 
 const BLED_COLORS = AUX_COLORS.filter((c) => c.id >= 1); // 1..8 (no Rainbow for BLED)
 const SLED_SOLID_COLORS = AUX_COLORS.filter((c) => c.id >= 1); // 1..8 alongside Rainbow (0)
-const FX_FRAME_BUF = new Uint8Array(FX_GRID_COUNT * 3);
+const FX_FRAME_BUF = new Uint8Array(FX_KEY_COUNT * 3);
+const FX_LAST_CACHE = new Int32Array(FX_KEY_COUNT);
+let fxCachedKeyEls = null;
 
 function getSaveBadgeMeta(conn, saveState) {
   if (!conn) return { text: "Offline", cls: "" };
@@ -39,8 +47,8 @@ export function renderEffects(state) {
   const fxMeta = getVialRgbEffectMeta(state.matrix.mode);
   const bledOn = state.cfg.bledVal > 0;
   const sledOn = state.cfg.sledVal > 0;
-  const bledColors = getLiveBledColors(state);
-  const sledColors = getLiveSledColors(state);
+  const bledFrame = computeBledFrame(state, 0);
+  const sledFrame = computeSledFrame(state, 0);
   const bledMeta = BLED_MODE_META[state.cfg.bledMode] || BLED_MODE_META[0];
   const sledMeta = SLED_MODE_META[state.cfg.sledMode] || SLED_MODE_META[0];
   const bledColorObj = AUX_COLORS.find((c) => c.id === state.cfg.bledColor) || AUX_COLORS[5];
@@ -59,35 +67,45 @@ export function renderEffects(state) {
 
   const fxSaveBadge = getSaveBadgeMeta(conn, state.matrix.saveState);
   const auxSaveBadge = getSaveBadgeMeta(conn, state.cfgSaveState);
+  const activeLayer = state.telemetry?.activeLayer ?? 0;
 
   return `
     <div class="page-header">
       <div>
         <h1 class="page-title">Effects &amp; LED</h1>
-        <p class="page-desc">Main RGB matrix via VialRGB + 0x0A safe toggle, plus Type-C (BLED) and Cat strip (SLED) in ext_cfg</p>
+        <p class="page-desc">Main RGB matrix via VialRGB + 0x0A safe toggle, plus frosted Type-C (BLED) and Cat strip (SLED) in ext_cfg</p>
       </div>
       <span class="quiet-tag mono">VialRGB · ${effects.length} modes</span>
     </div>
 
     ${renderOfflineBanner(state)}
 
-    <!-- Main Matrix Effect -->
-    <section class="card stack-16">
-      <div class="card-head" style="margin-bottom:0">
+    <!-- Main Matrix Effect on physical B98 PRO model -->
+    <section class="card stack-12">
+      <div class="card-head" style="margin-bottom:0;flex-wrap:wrap;">
         <div>
           <h2 class="card-title">Main matrix effect</h2>
-          <div class="card-sub">Enumerated from firmware via VialRGB (0x07..0x09) · Auto-saves to EEPROM on change · Matrix On/Off via 0x0A preserves indicators</div>
+          <div class="card-sub">Live QMK reconstruction on the B98 PRO layout (Layer ${activeLayer} keymap · global effect only) · Auto-saves to EEPROM</div>
         </div>
         <div class="row-8">
+          <div class="seg">
+            <button class="seg-btn ${state.fxViewMode === "keycaps" ? "active" : ""}" data-fx-view="keycaps" type="button">Keycaps + LED</button>
+            <button class="seg-btn ${state.fxViewMode === "dim" ? "active" : ""}" data-fx-view="dim" type="button">Dimmed plate</button>
+          </div>
           <span class="quiet-tag ${fxSaveBadge.cls} mono" id="fxSaveBadge">${fxSaveBadge.text}</span>
           <span class="text-secondary mono">Matrix LEDs</span>
           <button class="switch ${matrixOn ? "on" : ""}" id="fxMatrixToggle" type="button" role="switch" aria-checked="${matrixOn}" ${usbDisabledAttr}></button>
         </div>
       </div>
 
-      <div id="fxMatrixPreview" class="effect-preview-frame">
-        <canvas id="fxMatrixCanvas" class="effect-preview-canvas" aria-label="Live matrix effect preview (20x6 LED grid)"></canvas>
-      </div>
+      ${renderKeyboardMarkup(state, {
+        interactive: false,
+        dimPlate: state.fxViewMode === "dim",
+        showLed: false,
+        mode: "effects",
+        labelSource: "keymap",
+        keymapLayer: activeLayer,
+      })}
 
       ${fxMeta.isDirect ? `
         <div class="inline-notice" id="fxDirectNotice" role="status">
@@ -138,14 +156,14 @@ export function renderEffects(state) {
       </div>
     </section>
 
-    <!-- BLED & SLED Auxiliary Zones -->
+    <!-- BLED & SLED Frosted Auxiliary Zones -->
     <section class="split-2">
       <!-- BLED (2 LED Type-C) -->
       <div class="card stack-16">
         <div class="card-head" style="margin-bottom:0">
           <div>
             <h2 class="card-title">BLED — Type-C edge (2 LED)</h2>
-            <div class="card-sub">Rear USB-C edge strip · bled_val = 0 turns off</div>
+            <div class="card-sub">Frosted rear USB-C diffuser · bled_val = 0 turns off</div>
           </div>
           <div class="row-8">
             <span class="quiet-tag ${auxSaveBadge.cls} mono" data-aux-save-badge="1">${auxSaveBadge.text}</span>
@@ -154,8 +172,8 @@ export function renderEffects(state) {
         </div>
 
         <div class="led-preview-strip">
-          <span class="mono" style="font-size:11px;color:#8b8b93;margin-right:6px;">USB-C</span>
-          ${bledColors.map((c) => `<div class="led-node" style="background:${c};opacity:${bledOn ? Math.max(0.25, state.cfg.bledVal / maxBri) : 0.2};"></div>`).join("")}
+          <span class="mono" style="font-size:11px;color:#8b8b93;">USB-C</span>
+          <div class="led-frosted-bar" data-bled-bar="1" style="background:${bledFrame.gradient};box-shadow:${bledFrame.lit ? `0 0 10px ${bledFrame.glow}, inset 0 1px 1px rgba(255,255,255,0.34)` : "inset 0 1px 2px rgba(0,0,0,0.45)"};"></div>
         </div>
 
         <div class="stack-8">
@@ -202,7 +220,7 @@ export function renderEffects(state) {
         <div class="card-head" style="margin-bottom:0">
           <div>
             <h2 class="card-title">SLED — Cat strip (5 LED)</h2>
-            <div class="card-sub">Front-right cat badge · sled_val = 0 turns off</div>
+            <div class="card-sub">Frosted front-right cat diffuser · sled_val = 0 turns off</div>
           </div>
           <div class="row-8">
             <span class="quiet-tag ${auxSaveBadge.cls} mono" data-aux-save-badge="1">${auxSaveBadge.text}</span>
@@ -211,8 +229,8 @@ export function renderEffects(state) {
         </div>
 
         <div class="led-preview-strip">
-          <span style="color:var(--kb-detail);display:grid;place-items:center;margin-right:6px;" title="SLED cat badge">${catKnobSvg(18)}</span>
-          ${sledColors.map((c) => `<div class="led-node" style="background:${c};opacity:${sledOn ? Math.max(0.25, state.cfg.sledVal / maxBri) : 0.2};"></div>`).join("")}
+          <span style="color:var(--kb-detail);display:grid;place-items:center;" title="SLED cat badge">${catKnobSvg(18)}</span>
+          <div class="led-frosted-bar" data-sled-bar="1" style="background:${sledFrame.gradient};box-shadow:${sledFrame.lit ? `0 0 10px ${sledFrame.glow}, inset 0 1px 1px rgba(255,255,255,0.34)` : "inset 0 1px 2px rgba(0,0,0,0.45)"};"></div>
         </div>
 
         <div class="stack-8">
@@ -288,16 +306,32 @@ export function patchEffectsSaveDom(state) {
 }
 
 export function updateFxAnimationFrame(state, timeMs = 0) {
-  const canvas = document.getElementById("fxMatrixCanvas");
-  if (!canvas) return;
-  computeEffectFrame(state, timeMs, FX_FRAME_BUF);
-  drawEffectCanvas(canvas, FX_FRAME_BUF);
+  if (!fxCachedKeyEls || !fxCachedKeyEls.length || !fxCachedKeyEls[0].isConnected) {
+    fxCachedKeyEls = Array.from(document.querySelectorAll("#kbFrameEl .kb-key"));
+    FX_LAST_CACHE.fill(-1);
+  }
+  if (fxCachedKeyEls.length) {
+    computeMatrixKeyFrame(state, timeMs, FX_FRAME_BUF);
+    applyBoardLedFrame(fxCachedKeyEls, FX_FRAME_BUF, state.fxViewMode === "dim", FX_LAST_CACHE);
+  }
+  applyAuxBarFrames(state, timeMs);
 }
 
 export function bindEffects(app) {
   const { state } = app;
   bindOfflineBanner(app);
   const maxBri = state.info?.maxBrightness ?? HW_SPEC.maxBrightness;
+
+  fxCachedKeyEls = Array.from(document.querySelectorAll("#kbFrameEl .kb-key"));
+  FX_LAST_CACHE.fill(-1);
+  app.registerPageCleanup(() => { fxCachedKeyEls = null; });
+
+  document.querySelectorAll("[data-fx-view]").forEach((b) => {
+    b.onclick = () => {
+      state.fxViewMode = b.dataset.fxView;
+      app.renderPage();
+    };
+  });
 
   document.getElementById("fxMatrixToggle").onclick = () => {
     const next = state.matrix.flags === LED_FLAG_NONE ? LED_FLAG_ALL : LED_FLAG_NONE;

@@ -189,6 +189,11 @@ export function patchChromeLive(state) {
     }
   }
 
+  const capsLit = Boolean(conn && tel?.locks?.caps);
+  document.querySelectorAll(".kb-caps-dot").forEach((dot) => {
+    dot.classList.toggle("is-lit", capsLit);
+  });
+
   const pkMeta = document.querySelector('[data-nav-meta="perkey"]');
   if (pkMeta) pkMeta.textContent = `P${state.activeProfile}·L${state.activeLayer}`;
   const fxMeta = document.querySelector('[data-nav-meta="effects"]');
