@@ -58,3 +58,6 @@ jobs:
           git -C "$QMK_TMP" fetch --depth=1 origin "$VIAL_QMK_SHA"
           git -C "$QMK_TMP" checkout --detach FETCH_HEAD
           python3 scripts/audit.py --check-patches "$QMK_TMP"
+
+      - name: Run 0xFB protocol C-harness tests
+        run: python3 tests/test_proto_fb.py
