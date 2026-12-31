@@ -61,3 +61,6 @@ jobs:
 
       - name: Run 0xFB protocol C-harness tests
         run: python3 tests/test_proto_fb.py
+
+      - name: Run web protocol and geometry tests
+        run: node --test tests/test_web_proto.mjs

@@ -17,6 +17,10 @@ VIAL_UID_RE = re.compile(
     r"#\s*define\s+VIAL_KEYBOARD_UID\s*\{\s*(0x[0-9A-Fa-f]{2}\s*,\s*){7}0x[0-9A-Fa-f]{2}\s*\}"
 )
 CURL_PIPE_RE = re.compile(r"\bcurl\b[^\n|]*\|\s*(ba)?sh\b")
+WEB_EXT_URL_RE = re.compile(
+    r"""(?:(?:src|href)\s*=\s*["']|@import\s+["']|url\(\s*["']?|fetch\(\s*["'])https?://""",
+    re.IGNORECASE,
+)
 
 REQUIRED_PINS = (
     "VIAL_QMK_REPO",
@@ -60,6 +64,11 @@ TEXT_EXTS = {
     ".mk",
     ".md",
     ".patch",
+    ".html",
+    ".css",
+    ".js",
+    ".mjs",
+    ".svg",
 }
 
 ASCII_ONLY_DIRS = (
@@ -291,6 +300,18 @@ def main() -> int:
                                 break
                         if apply_ok:
                             print(f"[OK] Sequential git apply --check passed for {len(patch_paths)} patch(es)")
+
+    # 7. Verify web/ offline frontend has zero external CDN or remote asset references.
+    web_dir = root / "web"
+    if web_dir.is_dir():
+        for wf in sorted(web_dir.rglob("*")):
+            if not wf.is_file() or wf.suffix not in (".html", ".css", ".js", ".mjs", ".svg"):
+                continue
+            rel = wf.relative_to(root).as_posix()
+            text = wf.read_text(encoding="utf-8")
+            m = WEB_EXT_URL_RE.search(text)
+            if m:
+                fail(f"External network/CDN reference disallowed in offline web/: {rel} ({m.group(0)})")
 
     if errors:
         print(f"[ERROR] Audit failed with {len(errors)} error(s)", file=sys.stderr)
