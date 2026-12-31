@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { crc32, perkeyLayerCrc32 } from "../web/src/protocol/crc32.js";
+import {
+  IND_COLOR_CUSTOM,
+  LED_FLAG_ALL,
+  LED_FLAG_NONE,
+  PK_ERASE_ALL_LAYERS,
+  PK_OPAQUE,
+  ProtoFbClient,
+  ProtoFbError,
+  STATUS,
+} from "../web/src/protocol/proto_fb.js";
+import { B98_VIALRGB_EFFECTS, VIALRGB_EFFECT_OFF, VialRgbClient } from "../web/src/protocol/vialrgb.js";
+import { MockTransport } from "../web/src/transport/mock_transport.js";
+import { KB_KEYS } from "../web/src/data/geometry.js";
+import {
+  AUX_COLORS,
+  CUSTOM_KEYCODES,
+  IND_PRESETS,
+  createDefaultKeymaps,
+} from "../web/src/data/firmware_defs.js";
+import { BUILTIN_THEMES, hexToQmkHs, qmkHsvToHex } from "../web/src/data/themes.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+
+test("CRC32 matches standard IEEE 802.3 and firmware Per-Key test vector", () => {
+  const check = new TextEncoder().encode("123456789");
+  assert.equal(crc32(check), 0xCBF43926);
+
+  // Matches tests/test_proto_fb.py layer4_rgb test vector: LED 0 red, LED 5 green, flags=2.
+  const rgb = new Uint8Array(300);
+  rgb.set([255, 0, 0], 0);
+  rgb.set([0, 255, 0], 15);
+  const full = new Uint8Array(301);
+  full[0] = 2;
+  full.set(rgb, 1);
+  assert.equal(perkeyLayerCrc32(2, rgb), crc32(full));
+});
+
+test("KB_KEYS geometry matches keyboards/hfdkb/si2911/keyboard.json rgb_matrix.layout 1:1", () => {
+  const kbJson = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "keyboards/hfdkb/si2911/keyboard.json"), "utf8")
+  );
+  const rgbKeys = kbJson.rgb_matrix.layout.filter((entry) => Array.isArray(entry.matrix));
+  assert.equal(KB_KEYS.length, 100);
+  assert.equal(rgbKeys.length, 100);
+
+  for (let i = 0; i < 100; i++) {
+    assert.equal(KB_KEYS[i].idx, i);
+    assert.equal(KB_KEYS[i].row, rgbKeys[i].matrix[0], `Row mismatch at LED ${i}`);
+    assert.equal(KB_KEYS[i].col, rgbKeys[i].matrix[1], `Col mismatch at LED ${i}`);
+  }
+});
+
+test("CUSTOM_KEYCODES and default Layer 1 match vial.json and keymap.c", () => {
+  const vialJson = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "keyboards/hfdkb/si2911/keymaps/vial/vial.json"), "utf8")
+  );
+  assert.equal(CUSTOM_KEYCODES.length, vialJson.customKeycodes.length);
+  for (let i = 0; i < CUSTOM_KEYCODES.length; i++) {
+    assert.equal(CUSTOM_KEYCODES[i].shortName, vialJson.customKeycodes[i].shortName);
+  }
+
+  const layers = createDefaultKeymaps();
+  assert.equal(layers.length, 6);
+  // Verified real matrix positions from keymap.c: BT_VOL on B [4,5], SLED_SPI on Space [5,5].
+  assert.equal(layers[1].keys.k_4_5, "BT_VOL");
+  assert.equal(layers[1].keys.k_5_5, "SLED_SPI");
+  assert.equal(layers[1].keys.k_1_4, "BT_2_4G");
+  assert.equal(layers[0].encoder.push, "KC_MUTE");
+  assert.equal(layers[0].encoder.ccw, "KC_VOLD");
+  assert.equal(layers[0].encoder.cw, "KC_VOLU");
+});
+
+test("0xFB client round-trip: INFO, TELEMETRY (locks + rgb_flags), CFG, SET_RGB_FLAGS", async () => {
+  const transport = new MockTransport({ seedDemoData: false });
+  await transport.connect();
+  const fb = new ProtoFbClient(transport);
+
+  const info = await fb.getInfo();
+  assert.equal(info.protoVer, 1);
+  assert.equal(info.keyLedCount, 100);
+  assert.equal(info.auxLedCount, 7);
+  assert.equal(info.layerCount, 6);
+  assert.equal(info.profileCount, 8);
+  assert.equal(info.maxBrightness, 180);
+  assert.equal(info.buildIdHex, "0x00EF0F99");
+  assert.equal(info.flashSizeKb, 1024);
+  assert.equal(info.validProfileMask, 0);
+
+  const tel = await fb.getTelemetry();
+  assert.equal(tel.pvol, 84);
+  assert.equal(tel.chargeFlags.cable, true);
+  assert.equal(tel.chargeFlags.charging, true);
+  assert.equal(tel.locks.num, true);
+  assert.equal(tel.locks.nkro, true);
+  assert.equal(tel.locks.combos, true);
+  assert.equal(tel.rgbFlags, LED_FLAG_ALL);
+  assert.equal(tel.rgbEnabled, true);
+
+  // CMD_SET_RGB_FLAGS (0x0A): safe matrix off + on without killing indicators.
+  const eeBefore = transport.rgbEeWrites;
+  const offRes = await fb.setRgbFlags(LED_FLAG_NONE, { persist: false });
+  assert.equal(offRes.rgbFlags, LED_FLAG_NONE);
+  assert.equal(offRes.rgbEnabled, false);
+  assert.equal(transport.rgbEeWrites, eeBefore);
+  assert.equal(transport.rgb.enabledCfg, true);
+
+  const onRes = await fb.setRgbFlags(LED_FLAG_ALL, { persist: true });
+  assert.equal(onRes.rgbFlags, LED_FLAG_ALL);
+  assert.equal(onRes.rgbEnabled, true);
+  assert.equal(transport.rgbEeWrites, eeBefore + 1);
+
+  // CMD_SET_CFG validation and persistence.
+  const cfgEeBefore = transport.eeWrites;
+  const liveCfg = await fb.setCfg({
+    bledVal: 120,
+    bledSpeed: 96,
+    sledColor: 0, // Rainbow valid for SLED
+    sledVal: 150,
+    indMode: 1,
+    indColorIdx: IND_COLOR_CUSTOM,
+    indR: 12,
+    indG: 34,
+    indB: 56,
+    reactMode: 2,
+    ledOffMin: 10,
+    deepSleepMin: 0, // 0 = disabled
+    perKeyOpaque: true,
+  }, { persist: false });
+  assert.equal(transport.eeWrites, cfgEeBefore);
+  assert.equal(liveCfg.bledVal, 120);
+  assert.equal(liveCfg.sledColor, 0);
+  assert.equal(liveCfg.indMode, 1);
+  assert.equal(liveCfg.indColorIdx, IND_COLOR_CUSTOM);
+  assert.deepEqual([liveCfg.indR, liveCfg.indG, liveCfg.indB], [12, 34, 56]);
+  assert.equal(liveCfg.deepSleepMin, 0);
+  assert.equal(liveCfg.perKeyOpaque, true);
+
+  // BLED color 0 (Rainbow) must be rejected by firmware validation.
+  await assert.rejects(
+    () => fb.setCfg({ bledColor: 0 }, { persist: false }),
+    (err) => err instanceof ProtoFbError && err.status === STATUS.ERR_INVALID_ARG
+  );
+
+  // Preset 0 must resolve to White (0xC8, 0xC8, 0xC8).
+  const presetCfg = await fb.setCfg({ indColorIdx: 0 }, { persist: true });
+  assert.equal(transport.eeWrites, cfgEeBefore + 1);
+  assert.equal(presetCfg.indColorIdx, 0);
+  assert.deepEqual([presetCfg.indR, presetCfg.indG, presetCfg.indB], [0xC8, 0xC8, 0xC8]);
+});
+
+test("0xFB Per-Key chunked write, live preview, CRC32 commit, read, and erase", async () => {
+  const transport = new MockTransport({ seedDemoData: false });
+  await transport.connect();
+  const fb = new ProtoFbClient(transport);
+
+  // Empty read returns null (ERR_EMPTY handled gracefully).
+  assert.equal(await fb.perkeyReadLayer(2, 4), null);
+
+  const rgb = new Uint8Array(300);
+  rgb.set([255, 16, 32], 0);       // LED 0
+  rgb.set([10, 200, 90], 99 * 3);  // LED 99
+
+  const wres = await fb.perkeyWriteLayer(2, 4, PK_OPAQUE.OPAQUE, rgb, { livePreview: true });
+  assert.equal(wres.previewActive, true);
+
+  const hb = await fb.perkeyPreviewHeartbeat(2, 4, PK_OPAQUE.OPAQUE);
+  assert.equal(hb.previewActive, true);
+
+  // Bad CRC must fail without committing.
+  const goodCrc = perkeyLayerCrc32(PK_OPAQUE.OPAQUE, rgb);
+  await assert.rejects(
+    () => fb.perkeyCommit(2, 4, { expectedCrc32: (goodCrc ^ 1) >>> 0 }),
+    (err) => err instanceof ProtoFbError && err.status === STATUS.ERR_CRC_MISMATCH
+  );
+
+  const commit = await fb.perkeyCommit(2, 4, { layerFlags: PK_OPAQUE.OPAQUE, rgb300: rgb });
+  assert.equal(commit.crc32, goodCrc);
+  assert.equal(commit.validLayerMask, 1 << 4);
+  assert.equal(transport.staging.previewActive, false);
+
+  const linfo = await fb.perkeyGetLayerInfo(2, 4);
+  assert.equal(linfo.valid, true);
+  assert.equal(linfo.layerFlags, PK_OPAQUE.OPAQUE);
+  assert.equal(linfo.crc32, goodCrc);
+
+  const readBack = await fb.perkeyReadLayer(2, 4);
+  assert.equal(readBack.layerFlags, PK_OPAQUE.OPAQUE);
+  assert.deepEqual(Array.from(readBack.rgb), Array.from(rgb));
+
+  // Erase entire profile 2.
+  const er = await fb.perkeyErase(2, PK_ERASE_ALL_LAYERS);
+  assert.equal(er.validLayerMask, 0);
+  assert.equal(await fb.perkeyReadLayer(2, 4), null);
+});
+
+test("VialRGB client enumerates 17 B98 effects, sets mode safely, and blocks VIALRGB_EFFECT_OFF", async () => {
+  const transport = new MockTransport({ seedDemoData: false });
+  await transport.connect();
+  const vial = new VialRgbClient(transport);
+
+  const info = await vial.getInfo();
+  assert.equal(info.version, 1);
+  assert.equal(info.maxBrightness, 180);
+
+  const supported = await vial.getSupported();
+  assert.equal(supported.length, B98_VIALRGB_EFFECTS.length);
+  assert.equal(supported.length, 17);
+  assert.equal(supported.some((e) => e.id === VIALRGB_EFFECT_OFF), false);
+
+  // Must refuse VIALRGB_EFFECT_OFF (0) to protect si2911 indicator callbacks.
+  await assert.rejects(
+    () => vial.setMode({ mode: VIALRGB_EFFECT_OFF, speed: 128, hue: 0, sat: 255, val: 135 }),
+    RangeError
+  );
+
+  await vial.setMode({ mode: 40, speed: 160, hue: 85, sat: 200, val: 150 });
+  const cur = await vial.getMode();
+  assert.deepEqual(cur, { mode: 40, speed: 160, hue: 85, sat: 200, val: 150 });
+
+  const before = transport.rgbEeWrites;
+  await vial.save();
+  assert.equal(transport.rgbEeWrites, before + 1);
+});
+
+test("Palettes and themes invariants hold", () => {
+  assert.equal(BUILTIN_THEMES.length, 7);
+  assert.equal(AUX_COLORS.length, 9);
+  assert.equal(IND_PRESETS.length, 8);
+  assert.equal(IND_PRESETS[0].name, "White");
+  const hs = hexToQmkHs("#FF0000");
+  assert.equal(hs.hue, 0);
+  assert.equal(hs.sat, 255);
+  assert.equal(qmkHsvToHex(0, 255, 255), "#FF0000");
+});
