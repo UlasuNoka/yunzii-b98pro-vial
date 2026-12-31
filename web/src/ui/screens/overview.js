@@ -4,11 +4,38 @@ import {
   countValidFlashSlots,
   formatUptime,
   getActiveTheme,
+  getLiveBledColors,
+  getLiveSledColors,
   isConnected,
   persistPrefs,
 } from "../../state/store.js";
 import { bindOfflineBanner, renderOfflineBanner, showToast } from "../chrome.js";
 import { renderKeyboardMarkup } from "../keyboard_view.js";
+
+function buildLockChips(tel) {
+  const locks = tel?.locks || {
+    caps: false, num: false, scroll: false, winLock: false, nkro: false, capsWord: false, combos: false,
+  };
+  return [
+    { id: "caps", key: "Caps", val: locks.caps ? "On" : "Off", on: locks.caps, title: "OS Caps Lock (hardware LED on pin B10)" },
+    { id: "num", key: "Num", val: locks.num ? "On" : "Off", on: locks.num, title: "OS NumLock · key LED lights up when Off" },
+    { id: "scroll", key: "Scroll", val: locks.scroll ? "On" : "Off", on: locks.scroll, title: "OS Scroll Lock" },
+    { id: "winLock", key: "Win Lock", val: locks.winLock ? "Locked" : "Off", on: locks.winLock, title: "GUI / Win key lock (GU_TOGG)" },
+    { id: "nkro", key: "NKRO", val: locks.nkro ? "On" : "6KRO", on: locks.nkro, title: "N-Key Rollover state (NK_TOGG)" },
+    { id: "capsWord", key: "Caps Word", val: locks.capsWord ? "On" : "Idle", on: locks.capsWord, title: "QMK Caps Word state (CW_TOGG / LShift+RShift)" },
+    { id: "combos", key: "Combos", val: locks.combos ? "On" : "Off", on: locks.combos, title: "QMK Combos enabled (CM_TOGG)" },
+  ];
+}
+
+function buildBatterySub(conn, tel) {
+  if (!conn || !tel) return "Connect USB cable to read pvol";
+  const lowVol = Boolean(tel.chargeFlags.lowVol || tel.pvol <= 20);
+  if (tel.chargeFlags.full) return "USB cable · Charge full";
+  if (tel.chargeFlags.charging) {
+    return lowVol ? "USB cable · Charging (low_vol)" : "USB cable · Charging";
+  }
+  return lowVol ? "Low battery warning active" : "USB cable · Idle";
+}
 
 export function renderOverview(state) {
   const th = getActiveTheme(state);
@@ -25,33 +52,12 @@ export function renderOverview(state) {
   const totalSlots = (info?.profileCount ?? 8) * (info?.layerCount ?? 6);
   const slotsPct = ((validSlots / totalSlots) * 100).toFixed(1);
 
-  const lowVol = Boolean(tel && (tel.chargeFlags.lowVol || tel.pvol <= 20));
   const osName = tel ? (tel.defaultLayer === 2 ? "Mac" : "Win") : "—";
   const devsName = tel ? (DEVS_LABELS[tel.devs] || `#${tel.devs}`) : "—";
   const matrixOn = Boolean(tel ? tel.rgbEnabled : state.matrix.flags !== LED_FLAG_NONE);
-
-  const locks = tel?.locks || {
-    caps: false, num: false, scroll: false, winLock: false, nkro: false, capsWord: false, combos: false,
-  };
-  const lockChips = [
-    { key: "Caps", val: locks.caps ? "On" : "Off", on: locks.caps },
-    { key: "Num", val: locks.num ? "On" : "Off", on: locks.num },
-    { key: "Scroll", val: locks.scroll ? "On" : "Off", on: locks.scroll },
-    { key: "Win Lock", val: locks.winLock ? "Locked" : "Off", on: locks.winLock },
-    { key: "NKRO", val: locks.nkro ? "On" : "6KRO", on: locks.nkro },
-    { key: "Caps Word", val: locks.capsWord ? "On" : "Idle", on: locks.capsWord },
-    { key: "Combos", val: locks.combos ? "On" : "Off", on: locks.combos },
-  ];
-
+  const lockChips = buildLockChips(tel);
   const usbDisabledAttr = conn ? "" : `disabled title="Connect via USB cable or enable Demo mode"`;
-
-  const batSub = !conn || !tel
-    ? "Connect USB cable to read pvol"
-    : tel.chargeFlags.full
-      ? "USB cable · Charge full"
-      : tel.chargeFlags.charging
-        ? (lowVol ? "USB cable · Charging (low_vol)" : "USB cable · Charging")
-        : (lowVol ? "Low battery warning active" : "USB cable · Idle");
+  const batSub = buildBatterySub(conn, tel);
 
   return `
     <div class="page-header">
@@ -86,13 +92,13 @@ export function renderOverview(state) {
       </div>
       <div class="stat-card">
         <div class="stat-label">Per-Key state</div>
-        <div class="stat-figure tabular">P${state.cfg.perKeyProfile} · L${tel?.activeLayer ?? state.activeLayer}</div>
-        <div class="stat-sub">${validSlots} / ${totalSlots} valid flash slots · ${state.cfg.perKeyEnable ? "PK On" : "PK Off"}</div>
+        <div class="stat-figure tabular" id="ovPkStateVal">P${state.cfg.perKeyProfile} · L${tel?.activeLayer ?? state.activeLayer}</div>
+        <div class="stat-sub" id="ovPkStateSub">${validSlots} / ${totalSlots} valid flash slots · ${state.cfg.perKeyEnable ? "PK On" : "PK Off"}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Session uptime</div>
         <div class="stat-figure mono" id="ovUptimeVal">${conn && tel ? formatUptime(tel.uptimeMs) : "—"}</div>
-        <div class="stat-sub">${conn && info ? `uptime_ms · 0xFB v${info.protoVer}` : "No active USB session"}</div>
+        <div class="stat-sub" id="ovUptimeSub">${conn && info ? `uptime_ms · 0xFB v${info.protoVer}` : "No active USB session"}</div>
       </div>
     </section>
 
@@ -166,10 +172,10 @@ export function renderOverview(state) {
           <div class="mem-item">
             <div class="mem-head">
               <span>Per-Key valid slots</span>
-              <span class="mono" style="font-size:12px;">${validSlots} / ${totalSlots} <span class="text-muted">(${slotsPct}%)</span></span>
+              <span class="mono" id="ovValidSlotsLabel" style="font-size:12px;">${validSlots} / ${totalSlots} <span class="text-muted">(${slotsPct}%)</span></span>
             </div>
             <div class="mem-bar">
-              <div class="mem-seg" style="width:${slotsPct}%;background:var(--accent);"></div>
+              <div class="mem-seg" id="ovValidSlotsBar" style="width:${slotsPct}%;background:var(--accent);"></div>
             </div>
           </div>
         </div>
@@ -180,7 +186,7 @@ export function renderOverview(state) {
           <div class="meta-row"><span class="meta-key">Geometry</span><span class="meta-val">${info ? `${info.keyLedCount} keys + ${info.auxLedCount} aux LED` : "100 keys + 7 aux LED"}</span></div>
           <div class="meta-row"><span class="meta-key">BUILD_ID</span><span class="meta-val">${info ? info.buildIdHex : "Connect to read"}</span></div>
           <div class="meta-row"><span class="meta-key">Protocol / ext_cfg</span><span class="meta-val">${info ? `0xFB v${info.protoVer} · ext_cfg v${info.extCfgVer}` : "0xFB v1"}</span></div>
-          <div class="meta-row"><span class="meta-key">Matrix brightness / flags</span><span class="meta-val">${conn && tel ? `${tel.rgbVal} / ${info?.maxBrightness ?? 180} · 0x${tel.rgbFlags.toString(16).toUpperCase().padStart(2, "0")}` : `Max ${HW_SPEC.maxBrightness} / 255`}</span></div>
+          <div class="meta-row"><span class="meta-key">Matrix brightness / flags</span><span class="meta-val" id="ovMatrixMeta">${conn && tel ? `${tel.rgbVal} / ${info?.maxBrightness ?? 180} · 0x${tel.rgbFlags.toString(16).toUpperCase().padStart(2, "0")}` : `Max ${HW_SPEC.maxBrightness} / 255`}</span></div>
         </div>
       </div>
     </section>
@@ -194,10 +200,10 @@ export function renderOverview(state) {
         </div>
         <div class="lock-chips" id="ovLockChips">
           ${lockChips.map((c) => `
-            <span class="lock-chip ${c.on && conn ? "is-on" : ""}">
+            <span class="lock-chip ${c.on && conn ? "is-on" : ""}" data-lock-key="${c.id}" title="${c.title}">
               <span class="lock-chip-dot"></span>
               <span>${c.key}</span>
-              <span class="mono" style="color:${c.on && conn ? "var(--ink-1)" : "var(--ink-3)"};">${conn ? c.val : "—"}</span>
+              <span class="mono lock-chip-val" style="color:${c.on && conn ? "var(--ink-1)" : "var(--ink-3)"};">${conn ? c.val : "—"}</span>
             </span>
           `).join("")}
         </div>
@@ -229,6 +235,86 @@ export function renderOverview(state) {
       </div>
     </section>
   `;
+}
+
+/**
+ * Targeted in-place DOM update for Overview live polling (preserves BT1..BT3 input focus
+ * and hover tooltips without rebuilding the Overview tree).
+ */
+export function patchOverviewDom(state) {
+  const conn = isConnected(state);
+  const info = state.info;
+  const tel = state.telemetry;
+  if (!conn || !tel) return;
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== text) el.textContent = text;
+  };
+
+  const osName = tel.defaultLayer === 2 ? "Mac" : "Win";
+  const devsName = DEVS_LABELS[tel.devs] || `#${tel.devs}`;
+  const validSlots = countValidFlashSlots(state);
+  const totalSlots = (info?.profileCount ?? 8) * (info?.layerCount ?? 6);
+  const slotsPct = ((validSlots / totalSlots) * 100).toFixed(1);
+  const matrixOn = Boolean(tel.rgbEnabled);
+
+  setText("ovBatVal", `${tel.pvol}%`);
+  setText("ovBatSub", buildBatterySub(conn, tel));
+  setText("ovConnVal", `${devsName} · ${osName}`);
+  setText("ovConnSub", `default_layer=${tel.defaultLayer} · active_layer=${tel.activeLayer}`);
+  setText("ovPkStateVal", `P${state.cfg.perKeyProfile} · L${tel.activeLayer}`);
+  setText("ovPkStateSub", `${validSlots} / ${totalSlots} valid flash slots · ${state.cfg.perKeyEnable ? "PK On" : "PK Off"}`);
+  setText("ovUptimeVal", formatUptime(tel.uptimeMs));
+  setText("ovMatrixMeta", `${tel.rgbVal} / ${info?.maxBrightness ?? 180} · 0x${tel.rgbFlags.toString(16).toUpperCase().padStart(2, "0")}`);
+
+  const slotsLbl = document.getElementById("ovValidSlotsLabel");
+  if (slotsLbl) slotsLbl.innerHTML = `${validSlots} / ${totalSlots} <span class="text-muted">(${slotsPct}%)</span>`;
+  const slotsBar = document.getElementById("ovValidSlotsBar");
+  if (slotsBar) slotsBar.style.width = `${slotsPct}%`;
+
+  const capsDot = document.querySelector(".kb-caps-dot");
+  if (capsDot) capsDot.classList.toggle("is-lit", Boolean(tel.locks.caps));
+
+  for (const chip of buildLockChips(tel)) {
+    const el = document.querySelector(`#ovLockChips [data-lock-key="${chip.id}"]`);
+    if (!el) continue;
+    el.classList.toggle("is-on", Boolean(chip.on));
+    const valEl = el.querySelector(".lock-chip-val");
+    if (valEl) {
+      if (valEl.textContent !== chip.val) valEl.textContent = chip.val;
+      valEl.style.color = chip.on ? "var(--ink-1)" : "var(--ink-3)";
+    }
+  }
+
+  document.querySelectorAll("#ovIndModSeg [data-ind]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.ind) === state.cfg.indMode);
+  });
+  document.querySelectorAll("#ovReactSeg [data-react]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.react) === state.cfg.reactMode);
+  });
+
+  const matSw = document.getElementById("ovMatrixSwitch");
+  if (matSw) {
+    matSw.classList.toggle("on", matrixOn);
+    matSw.setAttribute("aria-checked", String(matrixOn));
+  }
+  const pkSw = document.getElementById("ovPkSwitch");
+  if (pkSw) {
+    pkSw.classList.toggle("on", Boolean(state.cfg.perKeyEnable));
+    pkSw.setAttribute("aria-checked", String(Boolean(state.cfg.perKeyEnable)));
+  }
+
+  const bledColors = getLiveBledColors(state);
+  document.querySelectorAll("[data-bled-idx]").forEach((el) => {
+    const c = bledColors[Number(el.dataset.bledIdx)];
+    if (c) el.style.background = c;
+  });
+  const sledColors = getLiveSledColors(state);
+  document.querySelectorAll("[data-sled-idx]").forEach((el) => {
+    const c = sledColors[Number(el.dataset.sledIdx)];
+    if (c) el.style.background = c;
+  });
 }
 
 export function bindOverview(app) {

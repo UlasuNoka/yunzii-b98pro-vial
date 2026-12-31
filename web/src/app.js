@@ -4,7 +4,6 @@ import { VialRgbClient } from "./protocol/vialrgb.js";
 import {
   buildBackupPayload,
   createStore,
-  formatUptime,
   getActiveLayerObj,
   getActiveTheme,
   isConnected,
@@ -20,6 +19,7 @@ import { MockTransport } from "./transport/mock_transport.js";
 import { WebHidTransport } from "./transport/webhid_transport.js";
 import {
   downloadJson,
+  patchChromeLive,
   renderChrome,
   renderCmdList,
   showToast,
@@ -29,10 +29,12 @@ import { bindActions, renderActions } from "./ui/screens/actions.js";
 import { bindEffects, renderEffects, updateFxAnimationFrame } from "./ui/screens/effects.js";
 import { bindIndicators, renderIndicators } from "./ui/screens/indicators.js";
 import { bindKeymap, renderKeymap } from "./ui/screens/keymap.js";
-import { bindOverview, renderOverview } from "./ui/screens/overview.js";
-import { bindPerKey, renderPerKey } from "./ui/screens/perkey.js";
+import { bindOverview, patchOverviewDom, renderOverview } from "./ui/screens/overview.js";
+import { bindPerKey, patchPerKeySyncDom, renderPerKey } from "./ui/screens/perkey.js";
 import { bindQmkSettings, renderQmkSettings } from "./ui/screens/qmk.js";
 import { bindSettings, renderSettings } from "./ui/screens/settings.js";
+
+const PK_AUTOCOMMIT_MS = 6000;
 
 class StudioApp {
   constructor() {
@@ -43,13 +45,18 @@ class StudioApp {
 
     this._pageCleanups = [];
     this._telemetryTimer = null;
+    this._telemetryInFlight = false;
+    this._cfgWriteInFlight = false;
     this._previewHeartbeatTimer = null;
     this._fxAnimTimer = null;
     this._fxTick = 0;
 
-    // Throttled live-streaming buffers
+    // Throttled live-streaming and auto-commit buffers
     this._pendingPkIndices = new Set();
     this._pkFlushTimer = null;
+    this._pkAutoCommitTimer = null;
+    this._pkCommitPromise = null;
+    this._pkEditGen = 0;
     this._cfgThrottleTimer = null;
     this._pendingCfgPatch = {};
     this._vialThrottleTimer = null;
@@ -117,16 +124,28 @@ class StudioApp {
   }
 
   async navigate(pageId) {
-    if (this.state.page === "perkey" && pageId !== "perkey" && this.state.pkLivePreview) {
-      await this.exitPerKeyPreview({ silent: true });
+    if (this.state.page === "perkey" && pageId !== "perkey") {
+      if (isConnected(this.state) && (this.state.pkDirty || this._pkAutoCommitTimer)) {
+        await this.commitActivePerKeyLayer({ stayInPreview: false, silentToast: true });
+      }
+      if (this.state.pkLivePreview) {
+        await this.exitPerKeyPreview({ silent: true });
+      }
     }
+
     this.state.page = pageId;
     this.state.kmOrbitOpen = false;
     document.getElementById("sidebar").classList.remove("open");
     this.renderAll();
+
     if (pageId === "perkey" && isConnected(this.state)) {
-      this.readActivePerKeyLayer({ force: false });
+      await this.readActivePerKeyLayer({ force: false, silent: true });
+      await this.enterPerKeyPreview();
+      if (this.state.page === "perkey") {
+        this.renderPage();
+      }
     }
+
     const mc = document.getElementById("mainColumn");
     if (mc) mc.scrollTop = 0;
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -182,10 +201,14 @@ class StudioApp {
 
     await this._syncFromDevice();
     this._startTelemetryPolling();
+    if (this.state.page === "perkey") {
+      await this.enterPerKeyPreview();
+    }
     this.renderAll();
   }
 
   async disconnect({ silent = false } = {}) {
+    this._cancelPerKeyAutoCommit();
     if (this.state.pkLivePreview && this.fb) {
       try {
         await this.fb.perkeyExitPreview(this.state.activeProfile, this.state.activeLayer, 0);
@@ -210,6 +233,7 @@ class StudioApp {
     this.state.info = null;
     this.state.telemetry = null;
     this.state.pkLivePreview = false;
+    this.state.pkSaveState = "idle";
     this.renderAll();
     if (toastMsg) showToast(toastMsg);
   }
@@ -255,38 +279,56 @@ class StudioApp {
   _startTelemetryPolling() {
     clearInterval(this._telemetryTimer);
     this._telemetryTimer = setInterval(async () => {
-      if (!this.fb || !isConnected(this.state)) return;
+      if (this._telemetryInFlight || !this.fb || !isConnected(this.state)) return;
+      this._telemetryInFlight = true;
       try {
         const tel = await this.fb.getTelemetry();
         this.state.telemetry = tel;
         this.state.matrix.flags = tel.rgbFlags;
+
+        const cfgBusy = this._cfgWriteInFlight
+          || Boolean(this._cfgThrottleTimer)
+          || Object.keys(this._pendingCfgPatch).length > 0;
+        if (!cfgBusy) {
+          const cfg = await this.fb.getCfg();
+          Object.assign(this.state.cfg, cfg);
+          if (cfg.bledVal > 0) this.state.lastNonZeroBledVal = cfg.bledVal;
+          if (cfg.sledVal > 0) this.state.lastNonZeroSledVal = cfg.sledVal;
+        }
         this._patchLiveTelemetryDom();
       } catch {
         // Transient timeout; disconnect handler covers physical unplug.
+      } finally {
+        this._telemetryInFlight = false;
       }
-    }, 2000);
+    }, 1000);
   }
 
   _patchLiveTelemetryDom() {
-    const tel = this.state.telemetry;
-    if (!tel) return;
-    renderChrome(this);
-    const upEl = document.getElementById("ovUptimeVal");
-    if (upEl) upEl.textContent = formatUptime(tel.uptimeMs);
-    const batEl = document.getElementById("ovBatVal");
-    if (batEl) batEl.textContent = `${tel.pvol}%`;
-    const capsDot = document.querySelector(".kb-caps-dot");
-    if (capsDot) capsDot.classList.toggle("is-lit", tel.locks.caps);
+    if (!this.state.telemetry) return;
+    patchChromeLive(this.state);
+    if (this.state.page === "overview") {
+      patchOverviewDom(this.state);
+    } else if (this.state.page === "perkey") {
+      patchPerKeySyncDom(this.state);
+    }
   }
 
   _stopTimers() {
     clearInterval(this._telemetryTimer);
     clearInterval(this._previewHeartbeatTimer);
     clearTimeout(this._pkFlushTimer);
+    clearTimeout(this._pkAutoCommitTimer);
     clearTimeout(this._cfgThrottleTimer);
     clearTimeout(this._vialThrottleTimer);
     this._telemetryTimer = null;
+    this._telemetryInFlight = false;
+    this._cfgWriteInFlight = false;
     this._previewHeartbeatTimer = null;
+    this._pkFlushTimer = null;
+    this._pkAutoCommitTimer = null;
+    this._cfgThrottleTimer = null;
+    this._vialThrottleTimer = null;
     this._pendingPkIndices.clear();
     this._pendingCfgPatch = {};
   }
@@ -300,15 +342,19 @@ class StudioApp {
       if (rerender) this.renderAll();
       return false;
     }
+    this._cfgWriteInFlight = true;
     try {
       const updated = await this.fb.setCfg(patch, { persist });
       Object.assign(this.state.cfg, updated);
       if (rerender) this.renderAll();
+      else patchChromeLive(this.state);
       if (toast) showToast(toast);
       return true;
     } catch (err) {
       showToast(err.message || "Failed to update configuration");
       return false;
+    } finally {
+      this._cfgWriteInFlight = false;
     }
   }
 
@@ -320,11 +366,14 @@ class StudioApp {
       const batch = { ...this._pendingCfgPatch };
       this._pendingCfgPatch = {};
       if (!this.fb || !isConnected(this.state)) return;
+      this._cfgWriteInFlight = true;
       try {
         const updated = await this.fb.setCfg(batch, { persist });
         Object.assign(this.state.cfg, updated);
       } catch {
         // Slider drag errors will surface on final onchange persist.
+      } finally {
+        this._cfgWriteInFlight = false;
       }
     }, 55);
   }
@@ -396,16 +445,34 @@ class StudioApp {
   }
 
   /* -------------------------------------------------------------------------
-     Per-Key RGB Flash Sync, Streaming & Heartbeat
+     Per-Key RGB Flash Sync, Automatic Live Streaming & Debounced Auto-Commit
      ------------------------------------------------------------------------- */
   async selectPerKeySlot(profile, layer) {
+    if (profile === this.state.activeProfile && layer === this.state.activeLayer) return;
+
+    if (this._pkCommitPromise) {
+      await this._pkCommitPromise;
+    }
+    if (isConnected(this.state) && (this.state.pkDirty || this._pkAutoCommitTimer)) {
+      const ok = await this.commitActivePerKeyLayer({ stayInPreview: false, silentToast: true });
+      if (!ok) return;
+    }
+
+    clearTimeout(this._pkFlushTimer);
+    this._pkFlushTimer = null;
+    this._pendingPkIndices.clear();
+    this._cancelPerKeyAutoCommit();
+
     this.state.activeProfile = profile;
     this.state.activeLayer = layer;
     this.state.pkDirty = false;
+    const slot = this.state.profiles[profile].layers[layer];
+    this.state.pkSaveState = isConnected(this.state) ? (slot.flashValid ? "saved" : "empty") : "idle";
+
     if (isConnected(this.state)) {
       await this.readActivePerKeyLayer({ force: false, silent: true });
-      if (this.state.pkLivePreview) {
-        await this.pushFullLayerPreviewIfActive();
+      if (this.state.page === "perkey") {
+        await this.enterPerKeyPreview();
       }
     }
     this.renderAll();
@@ -416,7 +483,18 @@ class StudioApp {
     const p = this.state.activeProfile;
     const l = this.state.activeLayer;
     const slot = this.state.profiles[p].layers[l];
-    if (slot.loaded && !force) return;
+    if (slot.loaded && !force) {
+      this.state.pkSaveState = slot.flashValid ? "saved" : "empty";
+      return;
+    }
+
+    if (force) {
+      this._cancelPerKeyAutoCommit();
+      clearTimeout(this._pkFlushTimer);
+      this._pkFlushTimer = null;
+      this._pendingPkIndices.clear();
+      this._pkEditGen += 1;
+    }
 
     try {
       const data = await this.fb.perkeyReadLayer(p, l);
@@ -431,6 +509,10 @@ class StudioApp {
       }
       slot.loaded = true;
       this.state.pkDirty = false;
+      this.state.pkSaveState = slot.flashValid ? "saved" : "empty";
+      if (force && this.state.page === "perkey") {
+        await this.enterPerKeyPreview();
+      }
       if (!silent) {
         this.renderAll();
         showToast(data ? `Loaded P${p} · L${l} from ZB25VQ80` : `P${p} · L${l} is empty in flash`);
@@ -440,17 +522,12 @@ class StudioApp {
     }
   }
 
-  async togglePerKeyLivePreview() {
+  async enterPerKeyPreview() {
     if (!this.fb || !isConnected(this.state)) return;
-    if (this.state.pkLivePreview) {
-      await this.exitPerKeyPreview();
-    } else {
-      this.state.pkLivePreview = true;
-      await this.pushFullLayerPreviewIfActive();
-      this._startPreviewHeartbeat();
-      this.renderPage();
-      showToast("Live preview on (15s keep-alive)");
-    }
+    this.state.pkLivePreview = true;
+    await this.pushFullLayerPreview();
+    this._startPreviewHeartbeat();
+    patchPerKeySyncDom(this.state);
   }
 
   async exitPerKeyPreview({ silent = false } = {}) {
@@ -469,8 +546,7 @@ class StudioApp {
       }
     }
     if (!silent) {
-      this.renderPage();
-      showToast("Live preview off");
+      patchPerKeySyncDom(this.state);
     }
   }
 
@@ -491,8 +567,8 @@ class StudioApp {
     }, 15000);
   }
 
-  async pushFullLayerPreviewIfActive() {
-    if (!this.state.pkLivePreview || !this.fb || !isConnected(this.state)) return;
+  async pushFullLayerPreview() {
+    if (!this.fb || !isConnected(this.state)) return;
     const layerObj = getActiveLayerObj(this.state);
     const rgb300 = layerObjToRgb300(layerObj);
     try {
@@ -503,23 +579,63 @@ class StudioApp {
         rgb300,
         { livePreview: true }
       );
+      this.state.pkLivePreview = true;
     } catch (err) {
       showToast(err.message || "Live preview write failed");
     }
   }
 
+  markPerKeyEdited({ indices = null, fullLayer = false } = {}) {
+    this._pkEditGen += 1;
+    this.state.pkDirty = true;
+    this.state.pkSaveState = isConnected(this.state) ? "unsaved" : "idle";
+
+    if (this.fb && isConnected(this.state)) {
+      if (!this.state.pkLivePreview) {
+        this.state.pkLivePreview = true;
+      }
+      if (!this._previewHeartbeatTimer) {
+        this._startPreviewHeartbeat();
+      }
+      if (fullLayer) {
+        this.pushFullLayerPreview();
+      } else if (indices && indices.length) {
+        this.queuePerKeyLiveIndices(indices);
+      }
+      this._schedulePerKeyAutoCommit();
+    }
+    patchPerKeySyncDom(this.state);
+  }
+
+  _schedulePerKeyAutoCommit() {
+    clearTimeout(this._pkAutoCommitTimer);
+    this._pkAutoCommitTimer = setTimeout(() => {
+      this._pkAutoCommitTimer = null;
+      if (this.state.pkDirty && isConnected(this.state)) {
+        this.commitActivePerKeyLayer({ stayInPreview: true, silentToast: true });
+      }
+    }, PK_AUTOCOMMIT_MS);
+  }
+
+  _cancelPerKeyAutoCommit() {
+    clearTimeout(this._pkAutoCommitTimer);
+    this._pkAutoCommitTimer = null;
+  }
+
   queuePerKeyLiveIndices(indices) {
-    if (!this.state.pkLivePreview || !this.fb || !isConnected(this.state)) return;
+    if (!this.fb || !isConnected(this.state)) return;
     for (const idx of indices) this._pendingPkIndices.add(idx);
     if (this._pkFlushTimer) return;
 
     this._pkFlushTimer = setTimeout(async () => {
       this._pkFlushTimer = null;
-      if (!this.state.pkLivePreview || !this.fb || !isConnected(this.state)) return;
+      if (!this.fb || !isConnected(this.state)) return;
       const sorted = Array.from(this._pendingPkIndices).sort((a, b) => a - b);
       this._pendingPkIndices.clear();
       if (!sorted.length) return;
 
+      const p = this.state.activeProfile;
+      const l = this.state.activeLayer;
       const layerObj = getActiveLayerObj(this.state);
       const flags = modeToOpaqueFlag(layerObj.mode);
       const rgb300 = layerObjToRgb300(layerObj);
@@ -536,14 +652,7 @@ class StudioApp {
         const count = end - start + 1;
         const slice = rgb300.subarray(start * 3, (start + count) * 3);
         try {
-          await this.fb.perkeyWriteChunk(
-            this.state.activeProfile,
-            this.state.activeLayer,
-            flags,
-            start,
-            slice,
-            { livePreview: true }
-          );
+          await this.fb.perkeyWriteChunk(p, l, flags, start, slice, { livePreview: true });
         } catch {
           break;
         }
@@ -552,31 +661,87 @@ class StudioApp {
     }, 45);
   }
 
-  async commitActivePerKeyLayer() {
-    if (!this.fb || !isConnected(this.state)) return;
+  async commitActivePerKeyLayer({ stayInPreview = true, silentToast = false } = {}) {
+    if (!this.fb || !isConnected(this.state)) return false;
+    if (this._pkCommitPromise) {
+      await this._pkCommitPromise;
+      if (!this.state.pkDirty && silentToast) return true;
+    }
+
+    this._cancelPerKeyAutoCommit();
+    clearTimeout(this._pkFlushTimer);
+    this._pkFlushTimer = null;
+    this._pendingPkIndices.clear();
+
     const p = this.state.activeProfile;
     const l = this.state.activeLayer;
-    const layerObj = getActiveLayerObj(this.state);
+    const layerObj = this.state.profiles[p].layers[l];
     const lflags = modeToOpaqueFlag(layerObj.mode);
     const rgb300 = layerObjToRgb300(layerObj);
+    const gen = this._pkEditGen;
 
-    try {
-      await this.fb.perkeyWriteLayer(p, l, lflags, rgb300, { livePreview: false });
-      const res = await this.fb.perkeyCommit(p, l, { layerFlags: lflags, rgb300 });
-      layerObj.flashValid = true;
-      layerObj.crc32 = res.crc32;
-      layerObj.loaded = true;
-      this.state.pkDirty = false;
-      this.state.pkLivePreview = false;
-      clearInterval(this._previewHeartbeatTimer);
-      this._previewHeartbeatTimer = null;
-      if (this.state.info) {
-        this.state.info.validLayerMasks[p] = res.validLayerMask;
+    const runCommit = async () => {
+      this.state.pkSaveState = "saving";
+      patchPerKeySyncDom(this.state);
+      try {
+        // Keep livePreview=true during the 13-chunk transfer so firmware preview stays active seamlessly.
+        await this.fb.perkeyWriteLayer(p, l, lflags, rgb300, { livePreview: true });
+        const res = await this.fb.perkeyCommit(p, l, { layerFlags: lflags, rgb300 });
+        layerObj.flashValid = true;
+        layerObj.crc32 = res.crc32;
+        layerObj.loaded = true;
+        if (this.state.info) {
+          this.state.info.validLayerMasks[p] = res.validLayerMask;
+        }
+
+        const sameSlot = this.state.activeProfile === p && this.state.activeLayer === l;
+        const stillClean = sameSlot && this._pkEditGen === gen;
+        if (stillClean) {
+          this.state.pkDirty = false;
+          this.state.pkSaveState = "saved";
+        } else if (sameSlot) {
+          this.state.pkDirty = true;
+          this.state.pkSaveState = "unsaved";
+          this._schedulePerKeyAutoCommit();
+        }
+
+        if (stayInPreview && this.state.page === "perkey" && isConnected(this.state) && sameSlot) {
+          try {
+            if (stillClean) {
+              await this.fb.perkeyPreviewHeartbeat(p, l, lflags);
+            } else {
+              await this.pushFullLayerPreview();
+            }
+            this.state.pkLivePreview = true;
+            this._startPreviewHeartbeat();
+          } catch {
+            // Keep committed state even if preview re-arm fails transiently.
+          }
+        } else {
+          this.state.pkLivePreview = false;
+          clearInterval(this._previewHeartbeatTimer);
+          this._previewHeartbeatTimer = null;
+        }
+
+        patchPerKeySyncDom(this.state);
+        patchChromeLive(this.state);
+        if (!silentToast) {
+          showToast(`Saved P${p} · L${l} (CRC 0x${res.crc32.toString(16).toUpperCase().padStart(8, "0")})`);
+        }
+        return true;
+      } catch (err) {
+        this.state.pkSaveState = "error";
+        patchPerKeySyncDom(this.state);
+        showToast(err.message || "Flash save failed");
+        return false;
       }
-      this.renderAll();
-      showToast(`Committed P${p} · L${l} (CRC 0x${res.crc32.toString(16).toUpperCase().padStart(8, "0")})`);
-    } catch (err) {
-      showToast(err.message || "Flash commit failed");
+    };
+
+    this._pkCommitPromise = runCommit();
+    try {
+      return await this._pkCommitPromise;
+    } finally {
+      this._pkCommitPromise = null;
     }
   }
 
@@ -589,6 +754,17 @@ class StudioApp {
       if (!window.confirm(`Erase Per-Key Profile ${p}, Layer ${l} from ZB25VQ80 flash?`)) {
         return;
       }
+      // Cancel any pending auto-commit or live chunk flush so erased layer is never rewritten.
+      this._cancelPerKeyAutoCommit();
+      clearTimeout(this._pkFlushTimer);
+      this._pkFlushTimer = null;
+      this._pendingPkIndices.clear();
+      this._pkEditGen += 1;
+
+      if (this._pkCommitPromise) {
+        await this._pkCommitPromise;
+      }
+
       try {
         const res = await this.fb.perkeyErase(p, l);
         layerObj.keys = {};
@@ -597,6 +773,7 @@ class StudioApp {
         layerObj.crc32 = 0;
         layerObj.loaded = true;
         this.state.pkDirty = false;
+        this.state.pkSaveState = "empty";
         this.state.pkLivePreview = false;
         clearInterval(this._previewHeartbeatTimer);
         this._previewHeartbeatTimer = null;
@@ -612,9 +789,11 @@ class StudioApp {
         showToast(err.message || "Flash erase failed");
       }
     } else {
+      this._cancelPerKeyAutoCommit();
       layerObj.keys = {};
       layerObj.mode = "inherit";
-      this.state.pkDirty = true;
+      this.state.pkDirty = false;
+      this.state.pkSaveState = "idle";
       this.renderAll();
       showToast(`Cleared local draft P${p} · L${l}`);
     }

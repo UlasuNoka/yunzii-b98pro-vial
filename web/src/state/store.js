@@ -162,6 +162,7 @@ export function createStore() {
     pkHoverInfo: "Hover a key to inspect matrix coordinates",
     pkLivePreview: false,
     pkDirty: false,
+    pkSaveState: "idle", // idle | unsaved | saving | saved | empty | error
     profiles: createEmptyProfiles(),
 
     // Indicators screen draft status

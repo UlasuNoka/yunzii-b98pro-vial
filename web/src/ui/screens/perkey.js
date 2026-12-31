@@ -31,20 +31,26 @@ const ZONES = [
   { id: "wasd", label: "WASD" },
 ];
 
+function getPerKeyStatusMeta(state) {
+  const conn = isConnected(state);
+  const layerObj = getActiveLayerObj(state);
+  if (!conn) return { text: "Offline draft", cls: "" };
+  if (state.pkSaveState === "saving") return { text: "Saving to flash…", cls: "warn" };
+  if (state.pkSaveState === "error") return { text: "Save failed · retry", cls: "warn" };
+  if (state.pkDirty || state.pkSaveState === "unsaved") return { text: "Unsaved · auto-saving…", cls: "warn" };
+  if (layerObj.flashValid) return { text: "Saved · ZB25VQ80", cls: "ok" };
+  return { text: "Empty flash slot", cls: "" };
+}
+
 export function renderPerKey(state) {
   const layerObj = getActiveLayerObj(state);
   const conn = isConnected(state);
   const hsv = hexToHsv(state.pkColor);
   const usbDisabledAttr = conn ? "" : `disabled title="Connect via USB cable or enable Demo mode"`;
   const globalOpaqueLabel = state.cfg.perKeyOpaque ? "Opaque (blank unpainted)" : "Transparent (show matrix)";
-
-  const statusText = !conn
-    ? "Offline draft"
-    : state.pkDirty
-      ? "Unsaved changes"
-      : layerObj.flashValid
-        ? "Synced · ZB25VQ80"
-        : "Empty flash slot";
+  const statusMeta = getPerKeyStatusMeta(state);
+  const showPkOffNotice = conn && !state.cfg.perKeyEnable;
+  const isSaving = state.pkSaveState === "saving";
 
   return `
     <div class="page-header">
@@ -53,7 +59,7 @@ export function renderPerKey(state) {
         <p class="page-desc">Paint all 100 matrix keys (300 B/slot) across 8 profiles x 6 layers in external flash — BLED/SLED follow ext_cfg</p>
       </div>
       <div class="row-8">
-        <span class="quiet-tag ${conn && state.pkDirty ? "warn" : conn && layerObj.flashValid ? "ok" : ""} mono" id="pkStatusBadge">${statusText}</span>
+        <span class="quiet-tag ${statusMeta.cls} mono" id="pkStatusBadge">${statusMeta.text}</span>
         <button class="btn btn-sm" id="pkReadBtn" type="button" ${usbDisabledAttr}>Read flash</button>
         <button class="btn btn-sm" id="pkImportBtn" type="button">Import JSON</button>
         <button class="btn btn-sm" id="pkExportBtn" type="button">Export JSON</button>
@@ -61,6 +67,11 @@ export function renderPerKey(state) {
     </div>
 
     ${renderOfflineBanner(state)}
+
+    <div class="inline-notice warn" id="pkOffNotice" role="status" ${showPkOffNotice ? "" : "hidden"}>
+      <span><strong>Per-Key output is Off (PK_TOG)</strong> — Edits preview live here and save to flash, but won't stay active after leaving until Per-Key RGB is enabled.</span>
+      <button class="btn btn-sm btn-primary" id="pkEnableBtn" type="button">Enable Per-Key (P${state.activeProfile})</button>
+    </div>
 
     <!-- Keyboard Editor Card -->
     <section class="card stack-12">
@@ -101,12 +112,12 @@ export function renderPerKey(state) {
       ${renderKeyboardMarkup(state, { interactive: true, dimPlate: state.pkViewMode === "dim", showLed: true, mode: "perkey" })}
 
       <div class="field-row" style="flex-wrap:wrap;">
-        <span class="text-muted">Click or drag across the 100 matrix keys to paint. Updates apply directly to individual key nodes for smooth live streaming.</span>
+        <span class="text-muted">Click or drag across the 100 matrix keys to paint. Updates stream directly to RAM and auto-save to flash.</span>
         <span class="mono text-muted" id="pkPaintedCount">${countFilledKeys(layerObj)} / 100 keys painted</span>
       </div>
     </section>
 
-    <!-- Bottom Split: Profiles & Layers (Left) + Color HSV & Commit (Right) -->
+    <!-- Bottom Split: Profiles & Layers (Left) + Color HSV & Flash Sync (Right) -->
     <section class="split-7-5">
       <div class="card stack-16">
         <div class="stack-8">
@@ -119,7 +130,7 @@ export function renderPerKey(state) {
               <button class="profile-btn ${state.activeProfile === pIdx ? "active" : ""}" data-profile="${pIdx}" type="button">
                 <span class="mono" style="font-size:12px;font-weight:500;">P${pIdx}</span>
                 <span class="profile-pips" title="Layers 0–5 valid/painted status">
-                  ${pr.layers.map((l) => `<span class="profile-pip ${(l.flashValid || Object.keys(l.keys).length > 0) ? "filled" : ""}"></span>`).join("")}
+                  ${pr.layers.map((l, lIdx) => `<span class="profile-pip ${(l.flashValid || Object.keys(l.keys).length > 0) ? "filled" : ""}" data-profile-pip="${pIdx}-${lIdx}"></span>`).join("")}
                 </span>
               </button>
             `).join("")}
@@ -172,10 +183,10 @@ export function renderPerKey(state) {
         </div>
       </div>
 
-      <!-- Color HSV/HEX + Commit Bar -->
+      <!-- Color HSV/HEX + Auto-Save Sync Bar -->
       <div class="card stack-16">
         <div class="field-row">
-          <h2 class="card-title">Color &amp; commit</h2>
+          <h2 class="card-title">Color &amp; flash sync</h2>
           <div class="row-8">
             <span id="pkColorSwatch" class="swatch-btn" style="width:24px;height:24px;background:${state.pkColor};pointer-events:none;"></span>
             <input id="pkHexInput" class="input-text mono" style="width:96px;height:30px;font-size:12px;" value="${state.pkColor}" maxlength="7" aria-label="Hex color" />
@@ -202,19 +213,68 @@ export function renderPerKey(state) {
         <div class="stack-12" style="padding-top:12px;border-top:1px solid var(--hairline);">
           <div class="field-row">
             <div>
-              <div style="font-size:13px;font-weight:500;">Live preview</div>
-              <div class="text-muted">${conn ? "Stream painted keys to RAM (even on inactive layers; 15s keep-alive)" : "Connect via USB cable to stream live"}</div>
+              <div style="font-size:13px;font-weight:500;">Live RAM preview &amp; auto-save</div>
+              <div class="text-muted" id="pkSyncHint">${conn ? "Streams strokes straight to RAM; auto-saves to flash ~6 s after editing" : "Connect via USB cable to stream live and save to ZB25VQ80"}</div>
             </div>
-            <button class="switch ${state.pkLivePreview && conn ? "on" : ""}" id="pkLiveSwitch" type="button" role="switch" aria-checked="${state.pkLivePreview && conn}" ${usbDisabledAttr}></button>
+            <span class="quiet-tag ${conn && state.pkLivePreview ? "ok" : ""} mono" id="pkLiveBadge">${conn ? (state.pkLivePreview ? "Live · RAM" : "Ready") : "Offline"}</span>
           </div>
           <div class="row-8">
-            <button class="btn btn-primary" id="pkCommitBtn" style="flex:1;" type="button" ${usbDisabledAttr}>Commit to flash</button>
+            <button class="btn btn-primary" id="pkCommitBtn" style="flex:1;" type="button" ${!conn || isSaving ? "disabled" : ""} ${!conn ? `title="Connect via USB cable or enable Demo mode"` : ""}>${isSaving ? "Saving…" : "Save now"}</button>
             <button class="btn btn-danger" id="pkEraseBtn" type="button">Erase layer</button>
           </div>
         </div>
       </div>
     </section>
   `;
+}
+
+/**
+ * Targeted in-place update for Per-Key status badges, PK_TOG off banner, and profile pips
+ * so auto-commit completion or telemetry updates never interrupt active drag painting.
+ */
+export function patchPerKeySyncDom(state) {
+  const conn = isConnected(state);
+  const statusMeta = getPerKeyStatusMeta(state);
+
+  const statusEl = document.getElementById("pkStatusBadge");
+  if (statusEl) {
+    statusEl.className = `quiet-tag ${statusMeta.cls} mono`;
+    statusEl.textContent = statusMeta.text;
+  }
+
+  const liveEl = document.getElementById("pkLiveBadge");
+  if (liveEl) {
+    liveEl.className = `quiet-tag ${conn && state.pkLivePreview ? "ok" : ""} mono`;
+    liveEl.textContent = conn ? (state.pkLivePreview ? "Live · RAM" : "Ready") : "Offline";
+  }
+
+  const commitBtn = document.getElementById("pkCommitBtn");
+  if (commitBtn) {
+    const isSaving = state.pkSaveState === "saving";
+    commitBtn.disabled = !conn || isSaving;
+    commitBtn.textContent = isSaving ? "Saving…" : "Save now";
+  }
+
+  const noticeEl = document.getElementById("pkOffNotice");
+  if (noticeEl) {
+    noticeEl.hidden = !(conn && !state.cfg.perKeyEnable);
+  }
+  const enableBtn = document.getElementById("pkEnableBtn");
+  if (enableBtn) {
+    enableBtn.textContent = `Enable Per-Key (P${state.activeProfile})`;
+  }
+
+  const p = state.activeProfile;
+  const pr = state.profiles[p];
+  if (pr) {
+    pr.layers.forEach((slot, lIdx) => {
+      const hasData = slot.flashValid || Object.keys(slot.keys).length > 0;
+      const pip = document.querySelector(`[data-profile-pip="${p}-${lIdx}"]`);
+      if (pip) pip.classList.toggle("filled", hasData);
+      const layerBtn = document.querySelector(`[data-layer="${lIdx}"]`);
+      if (layerBtn) layerBtn.textContent = `L${lIdx}${hasData ? "·" : ""}`;
+    });
+  }
 }
 
 export function bindPerKey(app) {
@@ -228,15 +288,11 @@ export function bindPerKey(app) {
 
   const hoverOut = document.getElementById("pkHoverReadout");
   const countEl = document.getElementById("pkPaintedCount");
-  const statusEl = document.getElementById("pkStatusBadge");
 
   const updateMetaCounts = () => {
     const layerObj = getActiveLayerObj(state);
     if (countEl) countEl.textContent = `${countFilledKeys(layerObj)} / 100 keys painted`;
-    if (statusEl && isConnected(state) && state.pkDirty) {
-      statusEl.className = "quiet-tag warn mono";
-      statusEl.textContent = "Unsaved changes";
-    }
+    patchPerKeySyncDom(state);
   };
 
   // Targeted single-key paint: mutates only the touched DOM node (zero full grid re-render).
@@ -249,17 +305,15 @@ export function bindPerKey(app) {
     if (state.pkTool === "brush") {
       if (layerObj.keys[keyId] === state.pkColor) return;
       layerObj.keys[keyId] = state.pkColor;
-      state.pkDirty = true;
       patchKeyElement(keyEl, key, layerObj, getActiveTheme(state), state.pkViewMode === "dim");
+      app.markPerKeyEdited({ indices: [key.idx] });
       updateMetaCounts();
-      app.queuePerKeyLiveIndices([key.idx]);
     } else if (state.pkTool === "eraser") {
       if (!(keyId in layerObj.keys)) return;
       delete layerObj.keys[keyId];
-      state.pkDirty = true;
       patchKeyElement(keyEl, key, layerObj, getActiveTheme(state), state.pkViewMode === "dim");
+      app.markPerKeyEdited({ indices: [key.idx] });
       updateMetaCounts();
-      app.queuePerKeyLiveIndices([key.idx]);
     } else if (state.pkTool === "eyedropper") {
       const picked = layerObj.keys[keyId];
       if (picked) {
@@ -279,9 +333,8 @@ export function bindPerKey(app) {
           touched.push(k.idx);
         }
       }
-      state.pkDirty = true;
+      app.markPerKeyEdited({ indices: touched });
       app.renderPage();
-      app.queuePerKeyLiveIndices(touched);
       showToast(`Filled ${zone === "all" ? "all 100 keys" : zone + " zone"} with ${state.pkColor}`);
     }
   };
@@ -306,10 +359,9 @@ export function bindPerKey(app) {
             touched.push(k.idx);
           }
         }
-        state.pkDirty = true;
         state.pkSelectedZone = z;
+        app.markPerKeyEdited({ indices: touched });
         app.renderPage();
-        app.queuePerKeyLiveIndices(touched);
         showToast(`Applied ${state.pkTool === "eraser" ? "eraser" : state.pkColor} to ${b.textContent}`);
       } else {
         state.pkSelectedZone = z;
@@ -365,9 +417,8 @@ export function bindPerKey(app) {
   document.querySelectorAll("[data-layer-mode]").forEach((b) => {
     b.onclick = () => {
       getActiveLayerObj(state).mode = b.dataset.layerMode;
-      state.pkDirty = true;
+      app.markPerKeyEdited({ fullLayer: true });
       app.renderPage();
-      app.pushFullLayerPreviewIfActive();
     };
   });
   document.querySelectorAll("[data-global-opaque]").forEach((b) => {
@@ -423,9 +474,16 @@ export function bindPerKey(app) {
     };
   });
 
+  const enableBtn = document.getElementById("pkEnableBtn");
+  if (enableBtn) {
+    enableBtn.onclick = () => app.applyCfg(
+      { perKeyEnable: true, perKeyProfile: state.activeProfile },
+      { persist: true, toast: `Per-Key RGB enabled (Profile ${state.activeProfile})` }
+    );
+  }
+
   document.getElementById("pkReadBtn").onclick = () => app.readActivePerKeyLayer({ force: true });
-  document.getElementById("pkLiveSwitch").onclick = () => app.togglePerKeyLivePreview();
-  document.getElementById("pkCommitBtn").onclick = () => app.commitActivePerKeyLayer();
+  document.getElementById("pkCommitBtn").onclick = () => app.commitActivePerKeyLayer({ stayInPreview: true, silentToast: false });
   document.getElementById("pkEraseBtn").onclick = () => app.eraseActivePerKeyLayer();
 
   document.getElementById("pkExportBtn").onclick = () => {
@@ -443,9 +501,8 @@ export function bindPerKey(app) {
         const cur = getActiveLayerObj(state);
         cur.mode = ["inherit", "transparent", "opaque"].includes(json.data.mode) ? json.data.mode : "inherit";
         cur.keys = { ...json.data.keys };
-        state.pkDirty = true;
+        app.markPerKeyEdited({ fullLayer: true });
         app.renderAll();
-        app.pushFullLayerPreviewIfActive();
         showToast("Imported Per-Key layer JSON");
       } else {
         showToast("Unrecognized Per-Key JSON format");

@@ -137,33 +137,71 @@ export function renderChrome(app) {
   settingsBtn.classList.toggle("active", state.page === "settings");
   settingsBtn.onclick = () => app.navigate("settings");
 
-  // Persistent hardware status strip (hidden on Overview desktop — stats are on screen)
+  patchChromeLive(state);
+}
+
+/**
+ * Targeted in-place update for live status strip and nav meta badges on telemetry polls
+ * without rebuilding the sidebar DOM or interrupting hover/focus states.
+ */
+export function patchChromeLive(state) {
   const stripEl = document.getElementById("statusStrip");
-  stripEl.classList.toggle("on-overview", state.page === "overview");
+  if (stripEl) stripEl.classList.toggle("on-overview", state.page === "overview");
   const connDot = document.getElementById("statusConnDot");
   const conn = isConnected(state);
   const tel = state.telemetry;
 
-  if (!conn) {
-    connDot.className = "status-dot off";
-    document.getElementById("statusTransport").textContent = "Disconnected · USB required";
-    document.getElementById("statusBattery").innerHTML = `${ICONS.battery}<span class="mono">—</span>`;
-    document.getElementById("statusProfileLayer").textContent = "Offline · Local edits";
-  } else {
-    const low = tel ? (tel.chargeFlags.lowVol || tel.pvol <= 20) : false;
-    connDot.className = "status-dot" + (low ? " warn" : "");
-    document.getElementById("statusTransport").textContent =
-      state.connMode === "webhid" ? `USB · 0xFB v${state.info?.protoVer ?? 1}` : `Demo · 0xFB v${state.info?.protoVer ?? 1}`;
-    const batText = tel
-      ? (tel.chargeFlags.full ? `${tel.pvol}% · Full` : tel.chargeFlags.charging ? `${tel.pvol}% · Charging` : `${tel.pvol}%`)
-      : "—";
-    document.getElementById("statusBattery").innerHTML = `${ICONS.battery}<span class="mono">${batText}</span>`;
-    document.getElementById("statusProfileLayer").textContent =
-      `P${state.cfg.perKeyProfile} · L${tel?.activeLayer ?? 0} · ${state.cfg.perKeyEnable ? "PK On" : "PK Off"}`;
+  if (connDot) {
+    if (!conn) {
+      connDot.className = "status-dot off";
+      const tr = document.getElementById("statusTransport");
+      if (tr) tr.textContent = "Disconnected · USB required";
+      const bat = document.getElementById("statusBattery");
+      if (bat) bat.innerHTML = `${ICONS.battery}<span id="statusBatteryText" class="mono">—</span>`;
+      const pl = document.getElementById("statusProfileLayer");
+      if (pl) pl.textContent = "Offline · Local edits";
+    } else {
+      const low = tel ? (tel.chargeFlags.lowVol || tel.pvol <= 20) : false;
+      connDot.className = "status-dot" + (low ? " warn" : "");
+      const tr = document.getElementById("statusTransport");
+      if (tr) {
+        tr.textContent = state.connMode === "webhid"
+          ? `USB · 0xFB v${state.info?.protoVer ?? 1}`
+          : `Demo · 0xFB v${state.info?.protoVer ?? 1}`;
+      }
+      const batText = tel
+        ? (tel.chargeFlags.full ? `${tel.pvol}% · Full` : tel.chargeFlags.charging ? `${tel.pvol}% · Charging` : `${tel.pvol}%`)
+        : "—";
+      const batSpan = document.getElementById("statusBatteryText");
+      if (batSpan) {
+        batSpan.textContent = batText;
+      } else {
+        const bat = document.getElementById("statusBattery");
+        if (bat) bat.innerHTML = `${ICONS.battery}<span id="statusBatteryText" class="mono">${batText}</span>`;
+      }
+      const pl = document.getElementById("statusProfileLayer");
+      if (pl) {
+        pl.textContent = `P${state.cfg.perKeyProfile} · L${tel?.activeLayer ?? 0} · ${state.cfg.perKeyEnable ? "PK On" : "PK Off"}`;
+      }
+    }
+  }
+
+  const pkMeta = document.querySelector('[data-nav-meta="perkey"]');
+  if (pkMeta) pkMeta.textContent = `P${state.activeProfile}·L${state.activeLayer}`;
+  const fxMeta = document.querySelector('[data-nav-meta="effects"]');
+  if (fxMeta) fxMeta.textContent = `${state.matrix.val}`;
+  const indMeta = document.querySelector('[data-nav-meta="indicators"]');
+  if (indMeta) {
+    indMeta.textContent = IND_MODE_NAMES[state.cfg.indMode] === "Always"
+      ? "All"
+      : IND_MODE_NAMES[state.cfg.indMode] === "Fn only"
+        ? "Fn"
+        : "Off";
   }
 
   const connBtn = document.getElementById("stripConnectBtn");
   const demoBtn = document.getElementById("stripDemoBtn");
+  if (!connBtn || !demoBtn) return;
   if (state.connMode === "webhid") {
     connBtn.textContent = "Disconnect";
     connBtn.className = "btn btn-sm";
