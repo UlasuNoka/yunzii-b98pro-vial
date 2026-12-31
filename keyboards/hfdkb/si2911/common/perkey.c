@@ -16,6 +16,7 @@ static bool     pk_loaded_valid   = false;
 static bool     pk_staging_dirty  = false;
 static bool     pk_preview_active = false;
 static uint32_t pk_preview_timer  = 0;
+static uint32_t pk_staging_timer  = 0;
 
 static inline uint32_t pk_sector_addr(uint8_t profile, uint8_t layer) {
     return PK_FLASH_BASE_ADDR + ((uint32_t)profile * PK_PROFILE_STRIDE) + ((uint32_t)layer * PK_SECTOR_SIZE);
@@ -166,6 +167,13 @@ void perkey_render(uint8_t led_min, uint8_t led_max) {
     }
 
     if (!pk_preview_active) {
+        if (pk_staging_dirty) {
+            // Keep dirty staging buffer intact between non-preview WRITE_CHUNK packets and COMMIT.
+            if (dev_info.devs == DEVS_USB && timer_elapsed32(pk_staging_timer) < PK_PREVIEW_TIMEOUT_MS) {
+                return;
+            }
+            perkey_invalidate_cache();
+        }
         if (!ext_cfg.per_key_enable || ext_cfg.per_key_profile >= PK_MAX_PROFILES) {
             return;
         }
@@ -176,7 +184,7 @@ void perkey_render(uint8_t led_min, uint8_t led_max) {
         if ((pk_valid_layer_mask[ext_cfg.per_key_profile] & (uint8_t)(1U << active_layer)) == 0) {
             return;
         }
-        if (pk_staging_dirty || !pk_loaded_valid || pk_loaded_profile != ext_cfg.per_key_profile || pk_loaded_layer != active_layer) {
+        if (!pk_loaded_valid || pk_loaded_profile != ext_cfg.per_key_profile || pk_loaded_layer != active_layer) {
             if (!pk_load_flash_into_buf(ext_cfg.per_key_profile, active_layer)) {
                 perkey_invalidate_cache();
                 return;
@@ -297,6 +305,7 @@ pk_status_t perkey_write_chunk(uint8_t profile, uint8_t layer, uint8_t layer_fla
 
     pk_loaded_flags  = layer_flags;
     pk_staging_dirty = true;
+    pk_staging_timer = timer_read32();
 
     if (count > 0) {
         memcpy(&pk_rgb[(uint16_t)offset * 3U], in_rgb, (size_t)count * 3U);

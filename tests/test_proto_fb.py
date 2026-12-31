@@ -651,7 +651,73 @@ def run_tests() -> None:
         tel = send_hid(lib, bytes([0xFB, 0x02]))
         assert tel[9] == 1 and tel[17] == 0xFF
 
-        print("[OK] All 12 protocol 0xFB & Per-Key C-harness integration tests passed")
+        # 13. Regression: PK_TOG=On with interleaved perkey_render() between non-preview WRITE_CHUNK and COMMIT.
+        lib.harness_set_now(50000)
+        lib.harness_set_layer(0)
+        lib.harness_set_devs(0)
+        # Seed profile 0, layer 0 in flash and enable PK_TOG on profile 0.
+        orig_rgb = bytearray(300)
+        orig_rgb[0:3] = bytes([0, 0, 200])
+        for offset in range(0, 100, 8):
+            cnt = min(8, 100 - offset)
+            pkt = bytearray(32)
+            pkt[0:8] = bytes([0xFB, 0x07, 0, 0, 1, offset, cnt, 0])
+            pkt[8 : 8 + cnt * 3] = orig_rgb[offset * 3 : (offset + cnt) * 3]
+            assert send_hid(lib, bytes(pkt))[2] == 0x00
+        orig_crc = zlib.crc32(bytes([1]) + bytes(orig_rgb)) & 0xFFFFFFFF
+        c_orig = bytearray(32)
+        c_orig[0:4] = bytes([0xFB, 0x08, 0, 0])
+        struct.pack_into("<I", c_orig, 4, orig_crc)
+        assert send_hid(lib, bytes(c_orig))[2] == 0x00
+
+        # Enable PK_TOG on profile 0 (mask bits 13 & 14).
+        en_pkt = bytearray(32)
+        en_pkt[0:2] = bytes([0xFB, 0x04])
+        en_pkt[2] = 1
+        struct.pack_into("<H", en_pkt, 3, (1 << 13) | (1 << 14))
+        en_pkt[21] = 1  # per_key_enable = 1
+        en_pkt[22] = 0  # per_key_profile = 0
+        assert send_hid(lib, bytes(en_pkt))[2] == 0x00
+        lib.perkey_render(0, 100)  # populate active cache with orig_rgb
+
+        # Now upload new colors with live_preview=0 while perkey_render() runs after EVERY chunk.
+        new_rgb = bytearray(300)
+        new_rgb[0:3] = bytes([255, 220, 0])
+        new_rgb[150:153] = bytes([200, 200, 200])
+        for offset in range(0, 100, 8):
+            cnt = min(8, 100 - offset)
+            pkt = bytearray(32)
+            pkt[0:8] = bytes([0xFB, 0x07, 0, 0, 2, offset, cnt, 0])  # live_preview=0
+            pkt[8 : 8 + cnt * 3] = new_rgb[offset * 3 : (offset + cnt) * 3]
+            assert send_hid(lib, bytes(pkt))[2] == 0x00
+            lib.perkey_render(0, 100)
+
+        new_crc = zlib.crc32(bytes([2]) + bytes(new_rgb)) & 0xFFFFFFFF
+        c_new = bytearray(32)
+        c_new[0:4] = bytes([0xFB, 0x08, 0, 0])
+        struct.pack_into("<I", c_new, 4, new_crc)
+        resp = send_hid(lib, bytes(c_new))
+        assert resp[2] == 0x00, f"Expected OK on commit with PK_TOG=On, got status={resp[2]:#x}"
+        assert struct.unpack_from("<I", resp, 5)[0] == new_crc
+
+        # Verify committed layer renders with new colors.
+        lib.harness_set_rgb_val(180)
+        lib.harness_fill_bg_leds(10, 10, 10)
+        lib.perkey_render(0, 100)
+        assert get_led(lib, 0) == ((255 * 180) >> 8, (220 * 180) >> 8, 0)
+        assert get_led(lib, 50) == ((200 * 180) >> 8, (200 * 180) >> 8, (200 * 180) >> 8)
+
+        # Verify abandoned non-preview staging times out after 30s and restores flash render.
+        abandoned = bytearray(32)
+        abandoned[0:8] = bytes([0xFB, 0x07, 0, 0, 2, 0, 1, 0])
+        abandoned[8:11] = bytes([1, 2, 3])
+        assert send_hid(lib, bytes(abandoned))[2] == 0x00
+        lib.harness_set_now(85000)  # > 30000 ms later
+        lib.harness_fill_bg_leds(10, 10, 10)
+        lib.perkey_render(0, 100)
+        assert get_led(lib, 0) == ((255 * 180) >> 8, (220 * 180) >> 8, 0)
+
+        print("[OK] All 13 protocol 0xFB & Per-Key C-harness integration tests passed")
 
 
 if __name__ == "__main__":
