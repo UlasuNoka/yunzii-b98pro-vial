@@ -32,7 +32,20 @@ import {
   SLED_MODE_META,
   createDefaultKeymaps,
 } from "../web/src/data/firmware_defs.js";
-import { BUILTIN_THEMES, hexToQmkHs, qmkHsvToHex } from "../web/src/data/themes.js";
+import {
+  BUILTIN_THEMES,
+  SKIRT_FINISH_PRESETS,
+  buildCustomThemePresets,
+  buildThemeList,
+  buildTwilightPreset,
+  contrastRatio,
+  escapeHtml,
+  hexToQmkHs,
+  qmkHsvToHex,
+  resolveKeycapAppearance,
+  sanitizeCustomTheme,
+} from "../web/src/data/themes.js";
+import { KEY_BY_ID } from "../web/src/data/geometry.js";
 import {
   FX_GRID_COLS,
   FX_GRID_COUNT,
@@ -340,8 +353,136 @@ test("Palettes and themes invariants hold", () => {
   assert.equal(AUX_COLORS.length, 9);
   assert.equal(IND_PRESETS.length, 8);
   assert.equal(IND_PRESETS[0].name, "White");
+  assert.equal(SKIRT_FINISH_PRESETS.length, 4);
   const hs = hexToQmkHs("#FF0000");
   assert.equal(hs.hue, 0);
   assert.equal(hs.sat, 255);
   assert.equal(qmkHsvToHex(0, 255, 255), "#FF0000");
+  assert.equal(escapeHtml(`<img src="x" onerror='1'>&`), "&lt;img src=&quot;x&quot; onerror=&#39;1&#39;&gt;&amp;");
+});
+
+test("sanitizeCustomTheme upgrades v1/v2 payloads and strips XSS, SVG art, bad colors, and invalid key IDs", () => {
+  const validIds = new Set(KEY_BY_ID.keys());
+  const safeArt = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+
+  // External prototype v2 shape (chassis + defaults) mixed with hostile inputs.
+  const sanitized = sanitizeCustomTheme({
+    format: "b98pro-custom-theme-v2",
+    name: "  <script>alert(1)</script>  ",
+    mode: "dark",
+    chassis: {
+      case: "#232323",
+      plate: "javascript:alert(1)",
+      knobBg: "#111111",
+      knobStroke: "#F8DDC4",
+      sledBadge: "#D3AE9D",
+      skirt: "#534D43",
+      skirtOpacity: 0.05, // clamped to 0.2
+    },
+    defaults: {
+      alpha: "#a3a6aa",
+      mod: "#525458",
+      accent: "#3A3E45",
+      legend: "#F3F4F6",
+      style: "pudding",
+    },
+    keyOverrides: {
+      __proto__: { bg: "#FF0000" },
+      k_99_99: { bg: "#FF0000" },
+      k_0_0: {
+        bg: "red;background:url(evil)",
+        fg: "auto",
+        style: "pudding",
+        skirt: "#abcdef",
+        skirtOpacity: 1.5, // clamped to 1.0
+        label: "  EscCapLongName12345 ",
+        art: "data:image/svg+xml;base64,PHN2Zy8+", // MUST be stripped
+        noveltyDot: "#3B82F6",
+      },
+      k_0_16: {
+        bg: "#ECEEF0",
+        art: safeArt,
+        noveltyDot: "#FF0000", // cleared when valid raster art is present
+      },
+    },
+  }, validIds);
+
+  assert.equal(sanitized.format, "b98pro-custom-theme-v2");
+  assert.equal(sanitized.mode, "dark");
+  assert.equal(sanitized.kb.case, "#232323");
+  assert.equal(sanitized.kb.plate, "#161618"); // bad plate fell back to dark default
+  assert.equal(sanitized.kb.alpha, "#A3A6AA");
+  assert.equal(sanitized.kb.keyStyle, "pudding");
+  assert.equal(sanitized.kb.skirt, "#534D43");
+  assert.equal(sanitized.kb.skirtOpacity, 0.2);
+
+  assert.equal(Object.hasOwn(sanitized.keyOverrides, "k_99_99"), false);
+  assert.equal(sanitized.keyOverrides.k_0_0.bg, undefined);
+  assert.equal(sanitized.keyOverrides.k_0_0.skirt, "#ABCDEF");
+  assert.equal(sanitized.keyOverrides.k_0_0.skirtOpacity, 1);
+  assert.equal(sanitized.keyOverrides.k_0_0.label, "EscCapLongNa");
+  assert.equal(sanitized.keyOverrides.k_0_0.art, undefined);
+  assert.equal(sanitized.keyOverrides.k_0_0.noveltyDot, "#3B82F6");
+
+  assert.equal(sanitized.keyOverrides.k_0_16.art, safeArt);
+  assert.equal(sanitized.keyOverrides.k_0_16.noveltyDot, undefined);
+
+  // Studio v1 wrapper compatibility ({ format: "b98pro-theme-v1", theme: { kb: ... } })
+  const v1 = sanitizeCustomTheme({
+    format: "b98pro-theme-v1",
+    theme: {
+      name: "My V1 Set",
+      mode: "light",
+      kb: { case: "#FFFFFF", alpha: "#EEEEEE", mod: "#DDDDDD", accent: "#CCCCCC", detail: "#BBBBBB", legend: "#111111" },
+    },
+  }, validIds);
+  assert.equal(v1.name, "My V1 Set");
+  assert.equal(v1.kb.keyStyle, "solid");
+  assert.deepEqual(v1.keyOverrides, {});
+});
+
+test("buildTwilightPreset, resolveKeycapAppearance, and safe chrome accent contrast hold", () => {
+  const presets = buildCustomThemePresets(KB_KEYS);
+  assert.equal(presets.length, 8);
+
+  const twilight = buildTwilightPreset(KB_KEYS);
+  assert.equal(twilight.kb.keyStyle, "pudding");
+  assert.equal(twilight.kb.skirt, "#534D43");
+  assert.equal(twilight.kb.skirtOpacity, 0.78);
+  assert.equal(Object.keys(twilight.keyOverrides).length, 100);
+
+  // All 100 keys inherit global pudding housing (zero duplicated per-key style bloat).
+  for (const k of KB_KEYS) {
+    assert.equal(twilight.keyOverrides[k.id].style, undefined);
+  }
+  assert.equal(twilight.keyOverrides.k_0_16.noveltyDot, "#3B82F6");
+  assert.equal(twilight.keyOverrides.k_0_17.noveltyDot, "#E59A3C");
+  assert.equal(twilight.keyOverrides.k_3_14.noveltyDot, "#EC6E9F");
+
+  // Dark chrome accent must NOT use raw dark keycap accent #3A3E45 on dark card #1a1a1d.
+  const list = buildThemeList(twilight);
+  assert.equal(list.length, 8);
+  const customBuilt = list[7];
+  assert.ok(
+    contrastRatio(customBuilt.chrome.accent, customBuilt.chrome.card) >= 3.0,
+    `Expected readable chrome accent contrast >= 3.0, got ${customBuilt.chrome.accent} on ${customBuilt.chrome.card}`
+  );
+  assert.equal(customBuilt.chrome.accent, "#D3AE9D");
+
+  // 3-level resolution: global pudding skirt vs per-key skirt override.
+  const escKey = KEY_BY_ID.get("k_0_0");
+  const baseCap = resolveKeycapAppearance(escKey, customBuilt);
+  assert.equal(baseCap.style, "pudding");
+  assert.equal(baseCap.skirt, "#534D43");
+  assert.equal(baseCap.skirtOpacity, 0.78);
+  assert.equal(baseCap.skirtRgba, "rgba(83,77,67,0.78)");
+  assert.equal(baseCap.hasCustomSkirt, false);
+
+  twilight.keyOverrides.k_0_0.skirt = "#DCE8F4";
+  twilight.keyOverrides.k_0_0.skirtOpacity = 0.3;
+  const customSkirtCap = resolveKeycapAppearance(escKey, buildThemeList(twilight)[7]);
+  assert.equal(customSkirtCap.skirt, "#DCE8F4");
+  assert.equal(customSkirtCap.skirtOpacity, 0.3);
+  assert.equal(customSkirtCap.skirtRgba, "rgba(220,232,244,0.30)");
+  assert.equal(customSkirtCap.hasCustomSkirt, true);
 });

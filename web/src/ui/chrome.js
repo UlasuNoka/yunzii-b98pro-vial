@@ -1,4 +1,5 @@
 import { IND_MODE_NAMES } from "../data/firmware_defs.js";
+import { escapeHtml } from "../data/themes.js";
 import {
   getActiveTheme,
   getAllThemes,
@@ -118,10 +119,12 @@ export function renderChrome(app) {
 
   // Theme dots in sidebar footer
   const themes = getAllThemes(state);
-  document.getElementById("sidebarThemeName").textContent = activeTh.name;
+  const sbNameEl = document.getElementById("sidebarThemeName");
+  sbNameEl.textContent = activeTh.name;
+  sbNameEl.title = activeTh.name;
   const dotsEl = document.getElementById("sidebarThemeDots");
   dotsEl.innerHTML = themes.map((th) => `
-    <button class="theme-dot ${th.id === state.themeId ? "active" : ""}" data-set-theme="${th.id}" title="${th.name}" type="button">
+    <button class="theme-dot ${th.id === state.themeId ? "active" : ""}" data-set-theme="${th.id}" title="${escapeHtml(th.name)}" type="button">
       <span class="theme-dot-split">
         <span style="background:${th.kb.case}"></span>
         <span style="background:${th.kb.accent}"></span>
@@ -134,7 +137,7 @@ export function renderChrome(app) {
 
   const settingsBtn = document.getElementById("sidebarSettingsBtn");
   document.getElementById("sidebarSettingsIcon").innerHTML = ICONS.settings;
-  settingsBtn.classList.toggle("active", state.page === "settings");
+  settingsBtn.classList.toggle("active", state.page === "settings" || state.page === "theme_studio");
   settingsBtn.onclick = () => app.navigate("settings");
 
   patchChromeLive(state);
@@ -234,6 +237,7 @@ export function getCommands(app) {
     { title: "Go to Actions", sub: "Phase 4 preview: Macros, Combos, Tap Dance, Overrides", kbd: "Screen", run: () => app.navigate("actions") },
     { title: "Go to QMK Settings", sub: "Phase 4 preview: Tapping term, Caps Word, Combos", kbd: "Screen", run: () => app.navigate("qmk") },
     { title: "Go to Settings", sub: "8 themes, custom palette editor, preferences, backup", kbd: "Screen", run: () => app.navigate("settings") },
+    { title: "Open Keycap Theme Studio", sub: "Per-keycap colors, pudding skirts, 6-row gradients & artwork", kbd: "Studio", run: () => app.navigate("theme_studio") },
     {
       title: state.connMode === "webhid" ? "Disconnect USB keyboard" : "Connect USB keyboard (WebHID)",
       sub: "VID 0xFFFE · PID 0x00AA · usagePage 0xFF60",
@@ -295,10 +299,10 @@ export function renderCmdList(app) {
   el.innerHTML = list.map((c, i) => `
     <button class="cmd-item ${i === state.cmdSelectedIdx ? "selected" : ""}" data-cmd-idx="${i}" type="button">
       <div>
-        <div style="font-weight:500;">${c.title}</div>
-        <div class="cmd-item-sub">${c.sub}</div>
+        <div style="font-weight:500;">${escapeHtml(c.title)}</div>
+        <div class="cmd-item-sub">${escapeHtml(c.sub)}</div>
       </div>
-      <span class="keycap">${c.kbd}</span>
+      <span class="keycap">${escapeHtml(c.kbd)}</span>
     </button>
   `).join("");
   el.querySelectorAll("[data-cmd-idx]").forEach((b) => {

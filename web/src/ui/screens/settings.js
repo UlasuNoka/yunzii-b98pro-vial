@@ -1,10 +1,15 @@
+import { KB_KEYS } from "../../data/geometry.js";
 import {
   DEFAULT_CUSTOM_THEME,
   applyThemeTokens,
+  buildCustomThemePresets,
   contrastRatio,
+  escapeHtml,
   readableInk,
+  sanitizeCustomTheme,
 } from "../../data/themes.js";
 import {
+  VALID_KEY_ID_SET,
   getActiveTheme,
   getAllThemes,
   persistPrefs,
@@ -20,6 +25,8 @@ import { catKnobSvg } from "../icons.js";
 export function renderSettings(state) {
   const themes = getAllThemes(state);
   const ct = state.customTheme;
+  const presets = buildCustomThemePresets(KB_KEYS);
+  const overrideCount = Object.keys(ct.keyOverrides || {}).length;
   const colorFields = [
     { key: "case", label: "Case" },
     { key: "alpha", label: "Alphas" },
@@ -57,7 +64,7 @@ export function renderSettings(state) {
                 <span style="width:26px;height:26px;border-radius:7px;background:${th.kb.catBg || th.kb.case};color:${th.kb.catTileStroke || th.kb.catStroke || th.kb.legend};border:1px solid rgba(0,0,0,0.12);display:grid;place-items:center;flex-shrink:0;">
                   ${catKnobSvg(16)}
                 </span>
-                <span style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${th.name}</span>
+                <span style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(th.name)}</span>
               </div>
               <span class="mono text-muted" style="font-size:11px;">${th.mode}</span>
             </div>
@@ -76,12 +83,16 @@ export function renderSettings(state) {
 
     <!-- Custom Theme Editor (Slot #8) -->
     <section class="card stack-16">
-      <div class="card-head" style="margin-bottom:0">
+      <div class="card-head" style="margin-bottom:0;flex-wrap:wrap;">
         <div>
-          <h2 class="card-title">Custom theme editor (Slot 8)</h2>
-          <div class="card-sub">Match your aftermarket keycap set — saves automatically to localStorage</div>
+          <div class="row-8">
+            <h2 class="card-title">Custom theme editor (Slot 8)</h2>
+            <span class="quiet-tag mono">${ct.kb.keyStyle} · ${overrideCount} key overrides</span>
+          </div>
+          <div class="card-sub">Quick base colors here, or open Keycap Theme Studio for per-keycap painting, pudding skirts, 6-row gradients &amp; artisan artwork</div>
         </div>
         <div class="row-8">
+          <button class="btn btn-sm btn-primary" id="openThemeStudioBtn" type="button">Open Keycap Studio</button>
           <button class="btn btn-sm" id="customActivateBtn" type="button">${state.themeId === "custom" ? "Active theme" : "Use custom theme"}</button>
           <button class="btn btn-sm" id="customImportBtn" type="button">Import JSON</button>
           <button class="btn btn-sm" id="customExportBtn" type="button">Export JSON</button>
@@ -92,7 +103,14 @@ export function renderSettings(state) {
       <div class="field-row" style="flex-wrap:wrap;gap:12px;">
         <div class="row-8">
           <label class="text-secondary" for="customNameInput">Theme name</label>
-          <input id="customNameInput" class="input-text" style="width:200px;" value="${ct.name.replace(/"/g, "&quot;")}" maxlength="28" />
+          <input id="customNameInput" class="input-text" style="width:200px;" value="${escapeHtml(ct.name)}" maxlength="40" />
+        </div>
+        <div class="row-8">
+          <label class="text-secondary" for="settingsPresetSelect">Quick preset</label>
+          <select id="settingsPresetSelect" class="select-box" style="height:34px;font-size:12.5px;">
+            <option value="">Choose preset…</option>
+            ${presets.map((p) => `<option value="${p.id}">${escapeHtml(p.label)}</option>`).join("")}
+          </select>
         </div>
         <div class="row-8">
           <span class="text-secondary">Chrome surface</span>
@@ -166,22 +184,35 @@ export function renderSettings(state) {
 
 export function bindSettings(app) {
   const { state } = app;
+  const presets = buildCustomThemePresets(KB_KEYS);
 
   document.querySelectorAll("[data-pick-theme]").forEach((b) => {
     b.onclick = () => app.setTheme(b.dataset.pickTheme, true);
   });
 
+  document.getElementById("openThemeStudioBtn").onclick = () => app.navigate("theme_studio");
   document.getElementById("customActivateBtn").onclick = () => app.setTheme("custom", true);
   document.getElementById("customNameInput").onchange = (e) => {
-    state.customTheme.name = e.target.value.trim() || "Custom keycaps";
-    persistPrefs(state);
+    state.customTheme.name = e.target.value.trim().slice(0, 40) || DEFAULT_CUSTOM_THEME.name;
+    app.persistPrefsNow();
     app.renderAll();
+  };
+  document.getElementById("settingsPresetSelect").onchange = (e) => {
+    const preset = presets.find((p) => p.id === e.target.value);
+    if (!preset) return;
+    state.customTheme = preset.build();
+    state.tsPresetKey = preset.id;
+    state.themeId = "custom";
+    app.persistPrefsNow();
+    applyThemeTokens(getActiveTheme(state));
+    app.renderAll();
+    showToast(`Loaded preset: ${state.customTheme.name}`);
   };
   document.querySelectorAll("[data-custom-mode]").forEach((b) => {
     b.onclick = () => {
       state.customTheme.mode = b.dataset.customMode;
       state.themeId = "custom";
-      persistPrefs(state);
+      app.persistPrefsNow();
       applyThemeTokens(getActiveTheme(state));
       app.renderAll();
     };
@@ -189,47 +220,55 @@ export function bindSettings(app) {
   document.querySelectorAll("[data-custom-color]").forEach((inp) => {
     inp.oninput = () => {
       const key = inp.dataset.customColor;
-      state.customTheme.kb[key] = inp.value.toUpperCase();
-      state.customTheme.kb.catBg = state.customTheme.kb.case;
-      state.customTheme.kb.catFill = state.customTheme.kb.case;
-      state.customTheme.kb.catStroke = contrastRatio(state.customTheme.kb.case, state.customTheme.kb.legend) >= 4.5
-        ? state.customTheme.kb.legend
-        : readableInk(state.customTheme.kb.case);
+      const kb = state.customTheme.kb;
+      const prevCase = kb.case;
+      const hex = inp.value.toUpperCase();
+      kb[key] = hex;
+      if (key === "case" && (!kb.knobBg || kb.knobBg === prevCase)) {
+        kb.knobBg = hex;
+        kb.catBg = hex;
+        kb.catFill = hex;
+      }
+      if (key === "case" || key === "legend") {
+        const knob = kb.knobBg || kb.case;
+        kb.catStroke = contrastRatio(knob, kb.legend) >= 4.5 ? kb.legend : readableInk(knob);
+        kb.catTileStroke = kb.catStroke;
+      }
       state.themeId = "custom";
-      persistPrefs(state);
+      app.persistPrefsDebounced();
       applyThemeTokens(getActiveTheme(state));
       app.renderChromeOnly();
-      inp.nextElementSibling.lastElementChild.textContent = inp.value.toUpperCase();
+      inp.nextElementSibling.lastElementChild.textContent = hex;
     };
-    inp.onchange = () => app.renderPage();
+    inp.onchange = () => {
+      app.persistPrefsNow();
+      app.renderPage();
+    };
   });
 
   document.getElementById("customExportBtn").onclick = () => {
-    downloadJson({ format: "b98pro-theme-v1", theme: state.customTheme }, "b98pro-custom-theme.json");
+    const payload = sanitizeCustomTheme(state.customTheme, VALID_KEY_ID_SET);
+    downloadJson(payload, "b98pro-custom-theme.json");
   };
   document.getElementById("customImportBtn").onclick = () => {
     triggerJsonImport((json) => {
-      const th = json?.theme || json;
-      if (th?.kb?.case && th?.kb?.alpha) {
-        state.customTheme = {
-          id: "custom",
-          name: th.name || "Imported theme",
-          mode: th.mode === "dark" ? "dark" : "light",
-          vibe: "Imported",
-          kb: { ...DEFAULT_CUSTOM_THEME.kb, ...th.kb },
-        };
+      const src = (json && typeof json === "object") ? (json.theme || json) : null;
+      if (src && (src.kb || src.chassis || src.defaults || src.keyOverrides)) {
+        state.customTheme = sanitizeCustomTheme(json, VALID_KEY_ID_SET);
+        state.tsPresetKey = "";
         state.themeId = "custom";
-        persistPrefs(state);
+        app.persistPrefsNow();
         applyThemeTokens(getActiveTheme(state));
         app.renderAll();
-        showToast("Imported custom theme");
+        showToast(`Imported theme: ${state.customTheme.name}`);
       } else {
         showToast("Invalid theme JSON");
       }
     });
   };
   document.getElementById("customResetBtn").onclick = () => {
-    state.customTheme = structuredClone(DEFAULT_CUSTOM_THEME);
+    state.customTheme = sanitizeCustomTheme(DEFAULT_CUSTOM_THEME, VALID_KEY_ID_SET);
+    state.tsPresetKey = "";
     persistPrefs(state);
     applyThemeTokens(getActiveTheme(state));
     app.renderAll();
@@ -239,7 +278,7 @@ export function bindSettings(app) {
   document.querySelectorAll("[data-start-page]").forEach((b) => {
     b.onclick = () => {
       state.startPage = b.dataset.startPage;
-      persistPrefs(state);
+      app.persistPrefsNow();
       app.renderPage();
       showToast(`Start page set to ${b.textContent}`);
     };

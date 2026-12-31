@@ -33,6 +33,7 @@ import { bindOverview, patchOverviewDom, renderOverview } from "./ui/screens/ove
 import { bindPerKey, patchPerKeySyncDom, renderPerKey } from "./ui/screens/perkey.js";
 import { bindQmkSettings, renderQmkSettings } from "./ui/screens/qmk.js";
 import { bindSettings, renderSettings } from "./ui/screens/settings.js";
+import { bindThemeStudio, renderThemeStudio } from "./ui/screens/theme_studio.js";
 
 const PK_AUTOCOMMIT_MS = 6000;
 
@@ -61,6 +62,7 @@ class StudioApp {
     this._pendingCfgPatch = {};
     this._vialThrottleTimer = null;
     this._vialSaveTimer = null;
+    this._prefsPersistTimer = null;
   }
 
   boot() {
@@ -111,6 +113,27 @@ class StudioApp {
     }
   }
 
+  persistPrefsNow() {
+    clearTimeout(this._prefsPersistTimer);
+    this._prefsPersistTimer = null;
+    const ok = persistPrefs(this.state);
+    if (!ok) {
+      showToast("Storage quota exceeded — remove large cap artwork or export JSON");
+    }
+    return ok;
+  }
+
+  persistPrefsDebounced(delayMs = 220) {
+    clearTimeout(this._prefsPersistTimer);
+    this._prefsPersistTimer = setTimeout(() => {
+      this._prefsPersistTimer = null;
+      const ok = persistPrefs(this.state);
+      if (!ok) {
+        showToast("Storage quota exceeded — remove large cap artwork or export JSON");
+      }
+    }, delayMs);
+  }
+
   renderChromeOnly() {
     renderChrome(this);
   }
@@ -131,6 +154,7 @@ class StudioApp {
     else if (page === "keymap") { container.innerHTML = renderKeymap(this.state); bindKeymap(this); }
     else if (page === "actions") { container.innerHTML = renderActions(this.state); bindActions(this); }
     else if (page === "qmk") { container.innerHTML = renderQmkSettings(this.state); bindQmkSettings(this); }
+    else if (page === "theme_studio") { container.innerHTML = renderThemeStudio(this.state); bindThemeStudio(this); }
     else { container.innerHTML = renderSettings(this.state); bindSettings(this); }
   }
 
@@ -141,7 +165,7 @@ class StudioApp {
 
   setTheme(id, silent = false) {
     this.state.themeId = id;
-    persistPrefs(this.state);
+    this.persistPrefsNow();
     applyThemeTokens(getActiveTheme(this.state));
     this.renderAll();
     if (!silent) showToast(`Theme: ${getActiveTheme(this.state).name}`);
@@ -158,6 +182,15 @@ class StudioApp {
     }
     if (this.state.page === "effects" && pageId !== "effects" && this._vialSaveTimer && isConnected(this.state)) {
       await this.saveVialRgb({ silentToast: true });
+    }
+    if (this._prefsPersistTimer) {
+      this.persistPrefsNow();
+    }
+
+    if (pageId === "theme_studio" && this.state.themeId !== "custom") {
+      this.state.themeId = "custom";
+      applyThemeTokens(getActiveTheme(this.state));
+      this.persistPrefsNow();
     }
 
     this.state.page = pageId;
@@ -969,6 +1002,9 @@ class StudioApp {
     });
 
     window.addEventListener("beforeunload", () => {
+      if (this._prefsPersistTimer) {
+        this.persistPrefsNow();
+      }
       if (this.state.pkLivePreview && this.fb && isConnected(this.state)) {
         this.fb.perkeyExitPreview(this.state.activeProfile, this.state.activeLayer, 0).catch(() => {});
       }
