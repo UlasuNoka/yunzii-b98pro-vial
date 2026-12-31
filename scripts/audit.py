@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -242,16 +243,54 @@ def main() -> int:
             if not (qmk_dir / ".git").exists():
                 fail(f"--check-patches target is not a git repo: {qmk_dir}")
             else:
-                patch_paths = [str(patches_dir / e) for e in series_entries]
-                res = subprocess.run(
-                    ["git", "-C", str(qmk_dir), "apply", "--check", *patch_paths],
-                    capture_output=True,
-                    text=True,
-                )
-                if res.returncode != 0:
-                    fail(f"Sequential patch apply check failed:\n{res.stderr.strip()}")
-                else:
-                    print(f"[OK] Sequential git apply --check passed for {len(patch_paths)} patch(es)")
+                patch_paths = [patches_dir / e for e in series_entries]
+                touched: set[str] = set()
+                for p in patch_paths:
+                    for line in p.read_text(encoding="utf-8").splitlines():
+                        if line.startswith("--- a/"):
+                            touched.add(line[6:].strip())
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp_path = Path(tmpdir)
+                    if touched:
+                        arch = subprocess.run(
+                            ["git", "-C", str(qmk_dir), "archive", "HEAD", "--", *sorted(touched)],
+                            capture_output=True,
+                        )
+                        if arch.returncode != 0:
+                            fail(f"Failed to extract base files from {qmk_dir}: {arch.stderr.decode(errors='replace').strip()}")
+                        else:
+                            tar_res = subprocess.run(
+                                ["tar", "-x", "-C", str(tmp_path)],
+                                input=arch.stdout,
+                                capture_output=True,
+                            )
+                            if tar_res.returncode != 0:
+                                fail(f"Failed to unpack base files: {tar_res.stderr.decode(errors='replace').strip()}")
+                    if not errors:
+                        apply_ok = True
+                        for p in patch_paths:
+                            chk = subprocess.run(
+                                ["git", "apply", "--check", str(p)],
+                                cwd=str(tmp_path),
+                                capture_output=True,
+                                text=True,
+                            )
+                            if chk.returncode != 0:
+                                fail(f"Sequential patch check failed on {p.name}:\n{chk.stderr.strip()}")
+                                apply_ok = False
+                                break
+                            app = subprocess.run(
+                                ["git", "apply", str(p)],
+                                cwd=str(tmp_path),
+                                capture_output=True,
+                                text=True,
+                            )
+                            if app.returncode != 0:
+                                fail(f"Sequential patch apply failed on {p.name}:\n{app.stderr.strip()}")
+                                apply_ok = False
+                                break
+                        if apply_ok:
+                            print(f"[OK] Sequential git apply --check passed for {len(patch_paths)} patch(es)")
 
     if errors:
         print(f"[ERROR] Audit failed with {len(errors)} error(s)", file=sys.stderr)
