@@ -116,17 +116,68 @@ export const BUILTIN_THEMES = Object.freeze([
   },
 ]);
 
+export const KEYCAP_STYLES = Object.freeze(["solid", "pudding", "translucent"]);
+
+export const SKIRT_FINISH_PRESETS = Object.freeze([
+  { id: "smoky", label: "Smoky PC", color: "#534D43", opacity: 0.78 },
+  { id: "milky", label: "Milky frosted", color: "#EAE8E4", opacity: 0.88 },
+  { id: "clear", label: "Crystal clear", color: "#DCE8F4", opacity: 0.30 },
+  { id: "tinted", label: "Tinted solid", color: null, opacity: 0.96 },
+]);
+
 export const DEFAULT_CUSTOM_THEME = Object.freeze({
+  format: "b98pro-custom-theme-v2",
   id: "custom",
   name: "Custom keycaps",
   mode: "light",
   vibe: "User editable",
   kb: Object.freeze({
-    case: "#D8D2C9", plate: "rgba(24,21,24,0.10)", alpha: "#F5F1EB", mod: "#B8AEA2",
-    accent: "#D97757", detail: "#7A8B7B", legend: "#231F1D",
-    catBg: "#D8D2C9", catFill: "#D8D2C9", catStroke: "#231F1D",
+    case: "#D8D2C9",
+    plate: "#C7C0B6",
+    alpha: "#F5F1EB",
+    mod: "#B8AEA2",
+    accent: "#D97757",
+    detail: "#7A8B7B",
+    legend: "#231F1D",
+    catBg: "#D8D2C9",
+    catFill: "#D8D2C9",
+    catStroke: "#231F1D",
+    catTileStroke: "#231F1D",
+    knobBg: "#D8D2C9",
+    keyStyle: "solid",
+    skirt: "#EAE8E4",
+    skirtOpacity: 0.85,
   }),
+  keyOverrides: Object.freeze({}),
 });
+
+const HEX6_RE = /^#[0-9A-Fa-f]{6}$/;
+const SAFE_DATA_IMG_RE = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
+const MAX_ART_DATA_LEN = 65536;
+const STYLE_SET = new Set(KEYCAP_STYLES);
+
+export function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function normalizeHex(val, fallback = "#000000") {
+  if (typeof val === "string") {
+    const t = val.trim();
+    if (HEX6_RE.test(t)) return t.toUpperCase();
+  }
+  return fallback;
+}
+
+export function clampOpacity(val, fallback = 0.82) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.max(0.2, Math.min(1, n)) * 100) / 100;
+}
 
 export function hexToRgb(hex) {
   const clean = (hex || "#000000").replace("#", "");
@@ -138,11 +189,24 @@ export function hexToRgb(hex) {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
+export function hexToRgba(hex, alpha = 1) {
+  const { r, g, b } = hexToRgb(hex);
+  const a = Math.max(0, Math.min(1, Number(alpha)));
+  return `rgba(${r},${g},${b},${a.toFixed(2)})`;
+}
+
 export function rgbToHex(r, g, b) {
   return "#" + [r, g, b]
     .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"))
     .join("")
     .toUpperCase();
+}
+
+export function lerpHex(hexA, hexB, t) {
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  const k = Math.max(0, Math.min(1, t));
+  return rgbToHex(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k);
 }
 
 export function hexToHsv(hex) {
@@ -209,21 +273,277 @@ export function readableInk(bgHex) {
   return luminance(bgHex) > 0.42 ? "#1C1819" : "#F5F5F7";
 }
 
+/**
+ * Strictly validate and normalize any custom theme payload (Studio v1, Studio v2, or
+ * external b98pro-custom-theme-v2 JSON with chassis/defaults). Strips unsafe URLs,
+ * SVG data URIs, non-hex color strings, and invalid/prototype-polluting key IDs.
+ */
+export function sanitizeCustomTheme(raw, validKeyIds = null) {
+  const src = (raw && typeof raw === "object") ? (raw.theme && typeof raw.theme === "object" ? raw.theme : raw) : {};
+  const kbIn = (src.kb && typeof src.kb === "object") ? src.kb : {};
+  const chIn = (src.chassis && typeof src.chassis === "object") ? src.chassis : {};
+  const defIn = (src.defaults && typeof src.defaults === "object") ? src.defaults : {};
+  const d = DEFAULT_CUSTOM_THEME.kb;
+
+  const mode = src.mode === "dark" ? "dark" : "light";
+  const nameRaw = typeof src.name === "string" ? src.name.trim().slice(0, 40) : "";
+  const name = nameRaw || DEFAULT_CUSTOM_THEME.name;
+
+  const caseCol = normalizeHex(kbIn.case ?? chIn.case, d.case);
+  const plateFallback = mode === "dark" ? "#161618" : "#C7C0B6";
+  const plateCol = normalizeHex(kbIn.plate ?? chIn.plate, plateFallback);
+  const alphaCol = normalizeHex(kbIn.alpha ?? defIn.alpha, d.alpha);
+  const modCol = normalizeHex(kbIn.mod ?? defIn.mod, d.mod);
+  const accentCol = normalizeHex(kbIn.accent ?? defIn.accent, d.accent);
+  const detailCol = normalizeHex(kbIn.detail ?? chIn.sledBadge, d.detail);
+  const legendCol = normalizeHex(kbIn.legend ?? defIn.legend, d.legend);
+  const knobBg = normalizeHex(kbIn.knobBg ?? kbIn.catBg ?? chIn.knobBg, caseCol);
+  const defaultStroke = contrastRatio(knobBg, legendCol) >= 4.5 ? legendCol : readableInk(knobBg);
+  const catStroke = normalizeHex(kbIn.catStroke ?? chIn.knobStroke, defaultStroke);
+  const catTileStroke = normalizeHex(kbIn.catTileStroke ?? chIn.knobStroke, catStroke);
+  const keyStyleCandidate = kbIn.keyStyle ?? defIn.style;
+  const keyStyle = STYLE_SET.has(keyStyleCandidate) ? keyStyleCandidate : "solid";
+  const skirtCol = normalizeHex(kbIn.skirt ?? chIn.skirt ?? defIn.skirt, mode === "dark" ? "#534D43" : "#EAE8E4");
+  const skirtOpacity = clampOpacity(kbIn.skirtOpacity ?? chIn.skirtOpacity ?? defIn.skirtOpacity, 0.85);
+
+  const keyOverrides = Object.create(null);
+  const ovIn = (src.keyOverrides && typeof src.keyOverrides === "object") ? src.keyOverrides : {};
+  for (const [kId, entry] of Object.entries(ovIn)) {
+    if (!/^k_\d+_\d+$/.test(kId)) continue;
+    if (validKeyIds && !validKeyIds.has(kId)) continue;
+    if (!entry || typeof entry !== "object") continue;
+
+    const clean = {};
+    if (typeof entry.bg === "string" && HEX6_RE.test(entry.bg.trim())) {
+      clean.bg = entry.bg.trim().toUpperCase();
+    }
+    if (entry.fg === "auto") {
+      clean.fg = "auto";
+    } else if (typeof entry.fg === "string" && HEX6_RE.test(entry.fg.trim())) {
+      clean.fg = entry.fg.trim().toUpperCase();
+    }
+    if (STYLE_SET.has(entry.style)) {
+      clean.style = entry.style;
+    }
+    if (typeof entry.skirt === "string" && HEX6_RE.test(entry.skirt.trim())) {
+      clean.skirt = entry.skirt.trim().toUpperCase();
+    }
+    if (entry.skirtOpacity !== undefined && entry.skirtOpacity !== null) {
+      const op = Number(entry.skirtOpacity);
+      if (Number.isFinite(op)) clean.skirtOpacity = clampOpacity(op, skirtOpacity);
+    }
+    if (typeof entry.label === "string") {
+      const lbl = entry.label.trim().slice(0, 12);
+      if (lbl) clean.label = lbl;
+    }
+    if (typeof entry.noveltyDot === "string" && HEX6_RE.test(entry.noveltyDot.trim())) {
+      clean.noveltyDot = entry.noveltyDot.trim().toUpperCase();
+    }
+    if (
+      typeof entry.art === "string"
+      && entry.art.length <= MAX_ART_DATA_LEN
+      && SAFE_DATA_IMG_RE.test(entry.art)
+    ) {
+      clean.art = entry.art;
+      delete clean.noveltyDot;
+    }
+    if (Object.keys(clean).length > 0) {
+      keyOverrides[kId] = clean;
+    }
+  }
+
+  return {
+    format: "b98pro-custom-theme-v2",
+    id: "custom",
+    name,
+    mode,
+    vibe: typeof src.vibe === "string" && src.vibe.trim() ? src.vibe.trim().slice(0, 40) : "User editable",
+    kb: {
+      case: caseCol,
+      plate: plateCol,
+      alpha: alphaCol,
+      mod: modCol,
+      accent: accentCol,
+      detail: detailCol,
+      legend: legendCol,
+      catBg: knobBg,
+      catFill: knobBg,
+      catStroke,
+      catTileStroke,
+      knobBg,
+      keyStyle,
+      skirt: skirtCol,
+      skirtOpacity,
+    },
+    keyOverrides: { ...keyOverrides },
+  };
+}
+
+/**
+ * Build the Black Gold x YUNZII Twilight Pudding preset (all 100 keys inherit pudding housing
+ * with a 6-row monochrome gradient and smoky translucent PC skirt).
+ */
+export function buildTwilightPreset(keys) {
+  const rowColors = [
+    "#E5E7E9", // R0: F-row — Cloud White
+    "#C5C8CC", // R1: Num row — Silver Mist
+    "#A3A6AA", // R2: QWERTY — Cool Ash
+    "#74706A", // R3: ASDF — Warm Smoke Gray
+    "#525458", // R4: ZXCV — Deep Slate
+    "#3A3E45", // R5: Bottom — Midnight Slate
+  ];
+
+  const keyOverrides = {};
+  for (const k of keys) {
+    keyOverrides[k.id] = { bg: rowColors[k.row] || "#A3A6AA", fg: "auto" };
+  }
+
+  if (keyOverrides.k_4_0) keyOverrides.k_4_0.bg = "#36383C";
+  if (keyOverrides.k_5_0) keyOverrides.k_5_0.bg = "#25292E";
+  if (keyOverrides.k_5_1) keyOverrides.k_5_1.bg = "#25292E";
+  if (keyOverrides.k_5_2) keyOverrides.k_5_2.bg = "#25292E";
+  if (keyOverrides.k_5_5) keyOverrides.k_5_5.bg = "#3E4249";
+  if (keyOverrides.k_4_18) keyOverrides.k_4_18 = { bg: "#2B3238", fg: "#F3F4F6", label: "Enter" };
+  if (keyOverrides.k_2_18) keyOverrides.k_2_18 = { bg: "#685F55", fg: "#F3F4F6", label: "+" };
+
+  if (keyOverrides.k_0_15) keyOverrides.k_0_15.label = "PrtSc";
+  if (keyOverrides.k_1_14) keyOverrides.k_1_14.label = "Home";
+  if (keyOverrides.k_2_14) keyOverrides.k_2_14.label = "End";
+  if (keyOverrides.k_3_0) keyOverrides.k_3_0.label = "CapsLk";
+
+  if (keyOverrides.k_0_16) keyOverrides.k_0_16 = { bg: "#ECEEF0", fg: "#2C5E9E", label: "Art 1", noveltyDot: "#3B82F6" };
+  if (keyOverrides.k_0_17) keyOverrides.k_0_17 = { bg: "#ECEEF0", fg: "#B45309", label: "Art 2", noveltyDot: "#E59A3C" };
+  if (keyOverrides.k_3_14) keyOverrides.k_3_14 = { bg: "#3B3735", fg: "#F8DDC4", label: "Art 3", noveltyDot: "#EC6E9F" };
+
+  return sanitizeCustomTheme({
+    format: "b98pro-custom-theme-v2",
+    id: "custom",
+    name: "Black Gold x YUNZII Twilight",
+    mode: "dark",
+    vibe: "Twilight Pudding PC",
+    kb: {
+      case: "#232323",
+      plate: "#161618",
+      alpha: "#A3A6AA",
+      mod: "#525458",
+      accent: "#3A3E45",
+      detail: "#D3AE9D",
+      legend: "#F3F4F6",
+      knobBg: "#232323",
+      catStroke: "#F8DDC4",
+      catTileStroke: "#F8DDC4",
+      keyStyle: "pudding",
+      skirt: "#534D43",
+      skirtOpacity: 0.78,
+    },
+    keyOverrides,
+  });
+}
+
+export function buildPresetFromBuiltin(builtinId) {
+  const b = BUILTIN_THEMES.find((t) => t.id === builtinId) || BUILTIN_THEMES[0];
+  const plateHex = HEX6_RE.test(b.kb.plate) ? b.kb.plate : (b.mode === "dark" ? "#161618" : "#D4CDD2");
+  return sanitizeCustomTheme({
+    format: "b98pro-custom-theme-v2",
+    id: "custom",
+    name: `${b.name} (Custom)`,
+    mode: b.mode,
+    vibe: b.vibe,
+    kb: {
+      ...b.kb,
+      plate: plateHex,
+      keyStyle: "solid",
+      skirt: b.mode === "dark" ? "#534D43" : "#EAE8E4",
+      skirtOpacity: b.mode === "dark" ? 0.78 : 0.86,
+    },
+    keyOverrides: {},
+  });
+}
+
+export function buildCustomThemePresets(keys) {
+  return [
+    { id: "twilight", label: "Black Gold x YUNZII Twilight (Pudding)", build: () => buildTwilightPreset(keys) },
+    { id: "black", label: "Stock Black & Gold (Solid)", build: () => buildPresetFromBuiltin("black") },
+    { id: "pink", label: "Stock Pink (Light)", build: () => buildPresetFromBuiltin("pink") },
+    { id: "beige", label: "Stock Beige", build: () => buildPresetFromBuiltin("beige") },
+    { id: "blue", label: "Stock Blue", build: () => buildPresetFromBuiltin("blue") },
+    { id: "matcha", label: "Stock Matcha Green", build: () => buildPresetFromBuiltin("matcha") },
+    { id: "coffee", label: "Stock Coffee Brown", build: () => buildPresetFromBuiltin("coffee") },
+    { id: "lilac", label: "Stock Lilac Purple", build: () => buildPresetFromBuiltin("lilac") },
+  ];
+}
+
+/**
+ * Resolve final physical keycap appearance for a given key & active theme with 3-level fallback:
+ * per-key override -> theme kb defaults -> safe contrast fallback.
+ */
+export function resolveKeycapAppearance(key, theme) {
+  const kb = theme.kb;
+  const ov = (theme.keyOverrides && theme.keyOverrides[key.id]) || null;
+
+  const fallbackBg =
+    key.role === "accent" ? kb.accent :
+    key.role === "detail" ? (kb.arrow || kb.accent) :
+    key.role === "mod" ? kb.mod : kb.alpha;
+
+  const bg = ov?.bg || fallbackBg;
+  const style = ov?.style || kb.keyStyle || "solid";
+  const skirt = ov?.skirt || kb.skirt || (theme.mode === "dark" ? "#534D43" : "#EAE8E4");
+  const skirtOpacity = ov?.skirtOpacity !== undefined ? ov.skirtOpacity : (kb.skirtOpacity ?? 0.85);
+
+  let fg;
+  if (ov?.fg && ov.fg !== "auto") {
+    fg = ov.fg;
+  } else if (ov?.fg === "auto" || ov?.bg) {
+    fg = readableInk(bg);
+  } else {
+    fg = contrastRatio(bg, kb.legend) >= 4.5 ? kb.legend : readableInk(bg);
+  }
+
+  const label = (ov?.label && ov.label.length > 0) ? ov.label : key.label;
+  return {
+    bg,
+    fg,
+    style,
+    skirt,
+    skirtOpacity,
+    skirtRgba: hexToRgba(skirt, skirtOpacity),
+    label,
+    art: ov?.art || null,
+    noveltyDot: ov?.noveltyDot || null,
+    hasOverride: Boolean(ov),
+    hasCustomStyle: Boolean(ov?.style),
+    hasCustomSkirt: Boolean(ov?.skirt || ov?.skirtOpacity !== undefined),
+  };
+}
+
+function pickSafeChromeAccent(kb, isDark) {
+  const cardBg = isDark ? "#1a1a1d" : "#ffffff";
+  const candidates = [kb.accent, kb.detail, kb.catStroke];
+  for (const c of candidates) {
+    if (c && HEX6_RE.test(c) && contrastRatio(c, cardBg) >= 3.0) {
+      return c;
+    }
+  }
+  return isDark ? "#E5C2A0" : "#6D5D7E";
+}
+
 export function buildThemeList(customTheme) {
-  const ct = customTheme || DEFAULT_CUSTOM_THEME;
+  const ct = sanitizeCustomTheme(customTheme || DEFAULT_CUSTOM_THEME);
   const isDark = ct.mode === "dark";
+  const chromeAccent = pickSafeChromeAccent(ct.kb, isDark);
   const customBuilt = {
     ...ct,
     chrome: isDark
       ? {
           sidebar: "#101012", page: "#141416", card: "#1a1a1d", raised: "#242428", input: "#1f1f23",
           ink1: "#ededed", ink2: "#a1a1a6", ink3: "#85858b",
-          accent: ct.kb.accent, accentInk: readableInk(ct.kb.accent), btnBg: "#ededed", btnInk: "#161618",
+          accent: chromeAccent, accentInk: readableInk(chromeAccent), btnBg: "#ededed", btnInk: "#161618",
         }
       : {
           sidebar: "#f3f2f0", page: "#f8f7f5", card: "#ffffff", raised: "#eeece9", input: "#f5f4f1",
           ink1: "#1c1b19", ink2: "#57534e", ink3: "#78716c",
-          accent: ct.kb.accent, accentInk: readableInk(ct.kb.accent), btnBg: "#1f1d1b", btnInk: "#ffffff",
+          accent: chromeAccent, accentInk: readableInk(chromeAccent), btnBg: "#1f1d1b", btnInk: "#ffffff",
         },
   };
   return [...BUILTIN_THEMES, customBuilt];
@@ -273,6 +593,7 @@ export function applyThemeTokens(theme) {
   root.style.setProperty("--kb-accent", k.accent);
   root.style.setProperty("--kb-detail", k.detail);
   root.style.setProperty("--kb-legend", k.legend);
+  root.style.setProperty("--kb-skirt", hexToRgba(k.skirt || (dark ? "#534D43" : "#EAE8E4"), k.skirtOpacity ?? 0.85));
   root.style.setProperty("--kb-cat-bg", k.knobBg || k.catBg || k.case);
   root.style.setProperty("--kb-cat-stroke", k.catStroke || k.legend);
   root.style.setProperty("--kb-knob-stroke", k.catTileStroke || k.catStroke || k.legend);

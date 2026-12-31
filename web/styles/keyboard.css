@@ -136,7 +136,9 @@ html[data-mode="dark"] .kb-caps-dot,
 .kb-key {
   position: absolute;
   border-radius: clamp(3.5px, 0.52cqi, 6px);
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  border: 1px solid rgba(0, 0, 0, 0.20);
+  background: var(--cap-bg, var(--kb-alpha));
+  color: var(--cap-fg, var(--kb-legend));
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14);
   display: flex;
   flex-direction: column;
@@ -148,7 +150,7 @@ html[data-mode="dark"] .kb-caps-dot,
   line-height: 1;
   overflow: hidden;
   cursor: pointer;
-  transition: transform 90ms var(--ease), border-color 120ms var(--ease), background 120ms var(--ease);
+  transition: transform 90ms var(--ease), border-color 120ms var(--ease), background 120ms var(--ease), box-shadow 120ms var(--ease);
 }
 
 .kb-key:hover {
@@ -171,6 +173,101 @@ html[data-mode="dark"] .kb-caps-dot,
   border-radius: clamp(3px, 0.45cqi, 5px);
   box-shadow: inset 0 0 0 1.25px rgba(18, 16, 18, 0.24);
   pointer-events: none;
+  z-index: 3;
+}
+
+/* Pudding keycap: editable translucent PC skirt wrapping an opaque top cap face */
+.kb-key.style-pudding {
+  padding: 0.22cqi 0.24cqi 0.34cqi;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.03) 45%, rgba(0, 0, 0, 0.20) 100%),
+    var(--cap-skirt-rgba, var(--kb-skirt));
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.34),
+    0 1px 2px rgba(0, 0, 0, 0.22);
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.kb-key.style-pudding.has-led {
+  background:
+    linear-gradient(180deg, var(--cap-led-glow, transparent) 0%, var(--cap-led, transparent) 100%),
+    var(--cap-skirt-rgba, var(--kb-skirt));
+  border-color: var(--cap-led, rgba(255, 255, 255, 0.25));
+  box-shadow:
+    inset 0 0 0 1px var(--cap-led-glow, transparent),
+    0 0 7px var(--cap-led-glow, transparent);
+}
+
+.kb-key.style-pudding.has-led::before {
+  display: none;
+}
+
+.kb-cap-top {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: clamp(2.5px, 0.38cqi, 4.5px);
+  background: var(--cap-bg, var(--kb-alpha));
+  color: var(--cap-fg, var(--kb-legend));
+  padding: 0.20cqi 0.30cqi;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 1px 2px rgba(0, 0, 0, 0.30);
+  overflow: hidden;
+}
+
+/* Full translucent polycarbonate keycap */
+.kb-key.style-translucent {
+  background:
+    linear-gradient(140deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.06) 44%, rgba(0, 0, 0, 0.14) 100%),
+    var(--cap-bg-alpha, var(--cap-bg));
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.22);
+}
+
+.kb-key.style-translucent.has-led {
+  border-color: var(--cap-led, rgba(255, 255, 255, 0.35));
+  box-shadow:
+    inset 0 0 8px var(--cap-led-glow, transparent),
+    0 0 7px var(--cap-led-glow, transparent);
+}
+
+.kb-cap-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.kb-novelty-dot {
+  position: absolute;
+  right: 0.28cqi;
+  bottom: 0.28cqi;
+  width: clamp(5px, 0.65cqi, 8px);
+  height: clamp(5px, 0.65cqi, 8px);
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.24);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.kb-key.has-led .kb-novelty-dot {
+  bottom: 0.88cqi;
 }
 
 .kb-key-led-bar {
@@ -180,13 +277,33 @@ html[data-mode="dark"] .kb-caps-dot,
   bottom: 0.28cqi;
   height: clamp(3.5px, 0.55cqi, 6px);
   border-radius: 2.5px;
+  background: var(--cap-led);
   border: 1px solid rgba(18, 16, 18, 0.34);
   pointer-events: none;
+  z-index: 4;
+}
+
+.kb-key.style-pudding .kb-key-led-bar {
+  left: 0.26cqi;
+  right: 0.26cqi;
+  bottom: 0.14cqi;
+  height: clamp(3px, 0.42cqi, 4.5px);
 }
 
 .kb-frame.dim-plate .kb-key {
+  padding: 0.28cqi 0.38cqi;
+  background: #1f1f22;
+  color: #8b8b93;
   border-color: rgba(255, 255, 255, 0.11);
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.45);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.kb-frame.dim-plate .kb-key.has-led {
+  background: linear-gradient(180deg, #27272b 35%, var(--cap-led-glow, rgba(255, 255, 255, 0.18)) 100%);
+  color: #f4f4f6;
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .kb-frame.dim-plate .kb-key-led-bar {

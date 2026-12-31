@@ -1,6 +1,12 @@
 import { keycodeDisplayLabel } from "../data/firmware_defs.js";
 import { BOARD_HEIGHT_U, BOARD_WIDTH_U, KB_KEYS } from "../data/geometry.js";
-import { contrastRatio, readableInk } from "../data/themes.js";
+import {
+  contrastRatio,
+  escapeHtml,
+  hexToRgba,
+  readableInk,
+  resolveKeycapAppearance,
+} from "../data/themes.js";
 import {
   getActiveLayerObj,
   getActiveTheme,
@@ -9,29 +15,57 @@ import {
 } from "../state/store.js";
 import { ICONS, catKnobSvg } from "./icons.js";
 
+function buildKeyInnerMarkup({ style, displayLabel, art, noveltyDot, ledColor, dimPlate }) {
+  const safeLabel = escapeHtml(displayLabel);
+  const noveltyHtml = (!dimPlate && noveltyDot)
+    ? `<span class="kb-novelty-dot" style="background:${noveltyDot};"></span>`
+    : "";
+  const faceHtml = (!dimPlate && art)
+    ? `<img class="kb-cap-art" src="${art}" alt="${safeLabel}" draggable="false" />`
+    : `<span class="kb-key-label">${safeLabel}</span>${noveltyHtml}`;
+  const ledBar = ledColor
+    ? `<span class="kb-key-led-bar" style="background:var(--cap-led);"></span>`
+    : "";
+
+  if (!dimPlate && style === "pudding") {
+    return `<div class="kb-cap-top">${faceHtml}</div>${ledBar}`;
+  }
+  return `${faceHtml}${ledBar}`;
+}
+
 export function getKeyVisualStyle(key, layerObj, theme, dimPlate) {
   const painted = layerObj.keys[key.id] || null;
-  const baseColor =
-    key.role === "accent" ? theme.kb.accent :
-    key.role === "detail" ? (theme.kb.arrow || theme.kb.accent) :
-    key.role === "mod"    ? theme.kb.mod : theme.kb.alpha;
-
   if (dimPlate) {
     return {
       bg: painted ? "#26262a" : "#1f1f22",
+      bgAlpha: painted ? "#26262a" : "#1f1f22",
       ink: painted ? "#f4f4f6" : "#8b8b93",
+      style: "solid",
+      skirtRgba: "rgba(31,31,34,1.00)",
+      label: key.label,
+      art: null,
+      noveltyDot: null,
       led: painted,
     };
   }
-  const ink = contrastRatio(baseColor, theme.kb.legend) >= 4.5
-    ? theme.kb.legend
-    : readableInk(baseColor);
-  return { bg: baseColor, ink, led: painted };
+  const cap = resolveKeycapAppearance(key, theme);
+  return {
+    bg: cap.bg,
+    bgAlpha: hexToRgba(cap.bg, 0.72),
+    ink: cap.fg,
+    style: cap.style,
+    skirtRgba: cap.skirtRgba,
+    label: cap.label,
+    art: cap.art,
+    noveltyDot: cap.noveltyDot,
+    led: painted,
+  };
 }
 
 /**
- * Targeted single-key DOM update for lag-free drag painting in Per-Key RGB
- * (avoids rebuilding the 100-key DOM grid during mousemove).
+ * Targeted single-key DOM update for lag-free drag painting in Per-Key RGB.
+ * Mutates only LED custom properties and the LED bar so pudding skirts,
+ * translucent housings, and artisan artwork inside .kb-cap-top stay intact.
  */
 export function patchKeyElement(el, key, layerObj, theme, dimPlate) {
   if (!el) return;
@@ -39,29 +73,63 @@ export function patchKeyElement(el, key, layerObj, theme, dimPlate) {
   const ledColor = vis.led;
 
   el.classList.toggle("has-led", Boolean(ledColor));
-  el.style.color = vis.ink;
-  el.style.background = (dimPlate && ledColor)
-    ? `linear-gradient(180deg, #27272b 35%, ${ledColor}44 100%)`
-    : vis.bg;
-  el.title = `[${key.row},${key.col}] ${key.label}${ledColor ? " · " + ledColor : ""}`;
+  if (ledColor) {
+    el.style.setProperty("--cap-led", ledColor);
+    el.style.setProperty("--cap-led-glow", hexToRgba(ledColor, dimPlate ? 0.28 : 0.42));
+  } else {
+    el.style.removeProperty("--cap-led");
+    el.style.removeProperty("--cap-led-glow");
+  }
+  el.title = `[${key.row},${key.col}] ${vis.label}${ledColor ? " · " + ledColor : ""}`;
 
-  let bar = el.querySelector(".kb-key-led-bar");
+  let bar = el.querySelector(":scope > .kb-key-led-bar");
   if (ledColor) {
     if (!bar) {
       bar = document.createElement("span");
       bar.className = "kb-key-led-bar";
+      bar.style.background = "var(--cap-led)";
       el.appendChild(bar);
     }
-    bar.style.background = ledColor;
   } else if (bar) {
     bar.remove();
   }
+}
+
+/**
+ * Targeted single-key DOM update for lag-free drag painting and inspector edits
+ * in Keycap Theme Studio (preserves DOM node identity and pointer drag state).
+ */
+export function patchThemeKeyElement(el, key, theme, isSelected = false) {
+  if (!el) return;
+  const cap = resolveKeycapAppearance(key, theme);
+
+  el.classList.remove("style-solid", "style-pudding", "style-translucent");
+  el.classList.add(`style-${cap.style}`);
+  el.classList.toggle("is-selected", Boolean(isSelected));
+  el.dataset.keyStyle = cap.style;
+  el.dataset.keyMeta = `[${key.row},${key.col}] ${cap.label}`;
+
+  el.style.setProperty("--cap-bg", cap.bg);
+  el.style.setProperty("--cap-bg-alpha", hexToRgba(cap.bg, 0.72));
+  el.style.setProperty("--cap-fg", cap.fg);
+  el.style.setProperty("--cap-skirt-rgba", cap.skirtRgba);
+  el.title = `[${key.row},${key.col}] ${cap.label} · ${cap.bg} (${cap.style})`;
+
+  el.innerHTML = buildKeyInnerMarkup({
+    style: cap.style,
+    displayLabel: cap.label,
+    art: cap.art,
+    noveltyDot: cap.noveltyDot,
+    ledColor: null,
+    dimPlate: false,
+  });
 }
 
 export function renderKeyboardMarkup(state, { interactive = false, dimPlate = false, showLed = true, mode = "overview" }) {
   const layerObj = getActiveLayerObj(state);
   const kmLayerObj = state.keymap[state.kmLayer];
   const isKeymap = mode === "keymap";
+  const isThemeStudio = mode === "theme";
   const toPctX = (u) => ((u / BOARD_WIDTH_U) * 100).toFixed(4) + "%";
   const toPctY = (r) => ((r / BOARD_HEIGHT_U) * 100).toFixed(4) + "%";
   const pad = 0.09;
@@ -73,39 +141,64 @@ export function renderKeyboardMarkup(state, { interactive = false, dimPlate = fa
 
   const keysHtml = KB_KEYS.map((k) => {
     const vis = getKeyVisualStyle(k, layerObj, th, dimPlate);
-    const ledColor = (!isKeymap && showLed) ? vis.led : null;
-    const selectedZone = !isKeymap && interactive && state.pkSelectedZone && k.zone === state.pkSelectedZone;
+    const ledColor = (!isKeymap && !isThemeStudio && showLed) ? vis.led : null;
+    const selectedZone = !isKeymap && !isThemeStudio && interactive && state.pkSelectedZone && k.zone === state.pkSelectedZone;
+    const tsSelected = isThemeStudio && state.tsSelectedKeyId === k.id;
     const kmCode = isKeymap ? (kmLayerObj.keys[k.id] || "KC_TRNS") : null;
     const kmSelected = isKeymap && state.kmSelectedTarget === k.id;
     const kmTrns = isKeymap && kmCode === "KC_TRNS";
-    const displayLabel = isKeymap ? keycodeDisplayLabel(kmCode) : k.label;
+
+    // Keymap always surfaces real QMK keycodes without artisan artwork or novelty dot overlap.
+    const displayLabel = isKeymap ? keycodeDisplayLabel(kmCode) : vis.label;
+    const effectiveArt = (isKeymap || dimPlate) ? null : vis.art;
+    const effectiveDot = (isKeymap || dimPlate) ? null : vis.noveltyDot;
+    const effectiveStyle = dimPlate ? "solid" : vis.style;
+
     const left = toPctX(k.x + pad / 2);
     const top = toPctY(k.y + pad / 2);
     const width = toPctX(k.w - pad);
     const height = toPctY(k.h - pad);
 
-    const ledBar = ledColor
-      ? `<span class="kb-key-led-bar" style="background:${ledColor};"></span>`
+    const ledVars = ledColor
+      ? `--cap-led:${ledColor};--cap-led-glow:${hexToRgba(ledColor, dimPlate ? 0.28 : 0.42)};`
       : "";
-    const styleBg = (dimPlate && ledColor)
-      ? `background: linear-gradient(180deg, #27272b 35%, ${ledColor}44 100%);`
-      : `background: ${vis.bg};`;
+    const styleVars = [
+      `left:${left}`,
+      `top:${top}`,
+      `width:${width}`,
+      `height:${height}`,
+      `--cap-bg:${vis.bg}`,
+      `--cap-bg-alpha:${vis.bgAlpha}`,
+      `--cap-fg:${vis.ink}`,
+      `--cap-skirt-rgba:${vis.skirtRgba}`,
+    ].join(";") + ";" + ledVars;
 
     const titleText = isKeymap
       ? `[${k.row},${k.col}] ${k.label} -> ${kmCode}`
-      : `[${k.row},${k.col}] ${k.label}${ledColor ? " · " + ledColor : ""}`;
+      : isThemeStudio
+        ? `[${k.row},${k.col}] ${vis.label} · ${vis.bg} (${vis.style})`
+        : `[${k.row},${k.col}] ${vis.label}${ledColor ? " · " + ledColor : ""}`;
+
+    const innerHtml = buildKeyInnerMarkup({
+      style: effectiveStyle,
+      displayLabel,
+      art: effectiveArt,
+      noveltyDot: effectiveDot,
+      ledColor,
+      dimPlate,
+    });
 
     return `
       <div
-        class="kb-key ${ledColor ? "has-led" : ""} ${selectedZone ? "is-selected" : ""} ${kmSelected ? "is-km-selected" : ""} ${kmTrns ? "is-km-trns" : ""}"
+        class="kb-key style-${effectiveStyle} ${ledColor ? "has-led" : ""} ${selectedZone || tsSelected ? "is-selected" : ""} ${kmSelected ? "is-km-selected" : ""} ${kmTrns ? "is-km-trns" : ""}"
         data-key-id="${k.id}"
         data-key-idx="${k.idx}"
-        data-key-meta="[${k.row},${k.col}] ${k.label}"
-        style="left:${left};top:${top};width:${width};height:${height};${styleBg}color:${vis.ink};"
-        title="${titleText}"
+        data-key-style="${effectiveStyle}"
+        data-key-meta="${escapeHtml(`[${k.row},${k.col}] ${vis.label}`)}"
+        style="${styleVars}"
+        title="${escapeHtml(titleText)}"
       >
-        <span class="kb-key-label">${displayLabel}</span>
-        ${ledBar}
+        ${innerHtml}
       </div>
     `;
   }).join("");
@@ -116,15 +209,15 @@ export function renderKeyboardMarkup(state, { interactive = false, dimPlate = fa
     <div class="knob-orbit-pop" id="knobOrbitPop" role="dialog" aria-label="Encoder action selector">
       <button class="knob-bubble is-side ${state.kmSelectedTarget === "enc_ccw" ? "active" : ""}" data-enc-action="enc_ccw" type="button" title="Rotate counter-clockwise (CCW)">
         <span class="knob-bubble-top">${ICONS.ccw}<span>CCW</span></span>
-        <span class="knob-bubble-code">${keycodeDisplayLabel(enc.ccw)}</span>
+        <span class="knob-bubble-code">${escapeHtml(keycodeDisplayLabel(enc.ccw))}</span>
       </button>
       <button class="knob-bubble is-center ${state.kmSelectedTarget === "enc_push" ? "active" : ""}" data-enc-action="enc_push" type="button" title="Encoder push [3,18]">
         <span class="knob-bubble-top">${ICONS.push}<span>Push</span></span>
-        <span class="knob-bubble-code">${keycodeDisplayLabel(enc.push)}</span>
+        <span class="knob-bubble-code">${escapeHtml(keycodeDisplayLabel(enc.push))}</span>
       </button>
       <button class="knob-bubble is-side ${state.kmSelectedTarget === "enc_cw" ? "active" : ""}" data-enc-action="enc_cw" type="button" title="Rotate clockwise (CW)">
         <span class="knob-bubble-top">${ICONS.cw}<span>CW</span></span>
-        <span class="knob-bubble-code">${keycodeDisplayLabel(enc.cw)}</span>
+        <span class="knob-bubble-code">${escapeHtml(keycodeDisplayLabel(enc.cw))}</span>
       </button>
     </div>
   ` : "";

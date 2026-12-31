@@ -11,6 +11,7 @@ import {
   hexToRgb,
   qmkHsvToHex,
   rgbToHex,
+  sanitizeCustomTheme,
 } from "../data/themes.js";
 import {
   IND_COLOR_CUSTOM,
@@ -23,6 +24,7 @@ import {
 import { B98_VIALRGB_EFFECTS } from "../protocol/vialrgb.js";
 
 export const STORAGE_KEY = "b98pro_studio_v1";
+export const VALID_KEY_ID_SET = new Set(KEY_BY_ID.keys());
 
 export function opaqueFlagToMode(flag) {
   const v = flag & 0x03;
@@ -87,13 +89,10 @@ function loadPrefs() {
 
 export function createStore() {
   const saved = loadPrefs();
-  const customTheme = saved.customTheme
-    ? {
-        ...structuredClone(DEFAULT_CUSTOM_THEME),
-        ...saved.customTheme,
-        kb: { ...DEFAULT_CUSTOM_THEME.kb, ...(saved.customTheme.kb || {}) },
-      }
-    : structuredClone(DEFAULT_CUSTOM_THEME);
+  const customTheme = sanitizeCustomTheme(
+    saved.customTheme || DEFAULT_CUSTOM_THEME,
+    VALID_KEY_ID_SET
+  );
 
   const state = {
     page: saved.startPage || "overview",
@@ -165,6 +164,18 @@ export function createStore() {
     pkDirty: false,
     pkSaveState: "idle", // idle | unsaved | saving | saved | empty | error
     profiles: createEmptyProfiles(),
+
+    // Keycap Theme Studio editor UI state
+    tsTool: "brush", // brush | select | pipette | eraser
+    tsBrushColor: "#A3A6AA",
+    tsBrushFgMode: "auto", // auto | dark | light | custom
+    tsBrushFgCustom: "#F3F4F6",
+    tsBrushStyle: "keep", // keep | solid | pudding | translucent
+    tsSelectedKeyId: "k_0_16",
+    tsHoverInfo: "Click or drag keys to paint · Click a key to inspect legend, skirt & artwork",
+    tsGradTop: "#E5E7E9",
+    tsGradBot: "#2F343A",
+    tsPresetKey: "",
 
     // Phase 4 Mapping (Read-only / Local Draft)
     kmLayer: 0,
@@ -260,8 +271,9 @@ export function persistPrefs(state) {
         btLabels: state.btLabels,
       })
     );
+    return true;
   } catch {
-    // Ignore storage quota errors.
+    return false;
   }
 }
 
@@ -315,12 +327,8 @@ export function restoreBackupPayload(state, json) {
     if (Array.isArray(json.keymap) && json.keymap.length === PK_MAX_LAYERS) {
       state.keymap = json.keymap;
     }
-    if (json.customTheme?.kb) {
-      state.customTheme = {
-        ...structuredClone(DEFAULT_CUSTOM_THEME),
-        ...json.customTheme,
-        kb: { ...DEFAULT_CUSTOM_THEME.kb, ...json.customTheme.kb },
-      };
+    if (json.customTheme && typeof json.customTheme === "object") {
+      state.customTheme = sanitizeCustomTheme(json.customTheme, VALID_KEY_ID_SET);
     }
     if (json.btLabels && typeof json.btLabels === "object") {
       state.btLabels = { ...state.btLabels, ...json.btLabels };
@@ -340,12 +348,8 @@ export function restoreBackupPayload(state, json) {
         crc32: 0,
       })),
     }));
-    if (json.state.customTheme?.kb) {
-      state.customTheme = {
-        ...structuredClone(DEFAULT_CUSTOM_THEME),
-        ...json.state.customTheme,
-        kb: { ...DEFAULT_CUSTOM_THEME.kb, ...json.state.customTheme.kb },
-      };
+    if (json.state.customTheme && typeof json.state.customTheme === "object") {
+      state.customTheme = sanitizeCustomTheme(json.state.customTheme, VALID_KEY_ID_SET);
     }
     if (json.state.btLabels) {
       state.btLabels = { ...state.btLabels, ...json.state.btLabels };
