@@ -102,6 +102,11 @@
       "name": "Ind Color",
       "title": "Cycle Win/Num indicator color preset",
       "shortName": "IND_CLR"
+    },
+    {
+      "name": "Per-Key",
+      "title": "Cycle active Per-Key RGB profile / Off",
+      "shortName": "PK_TOG"
     }
   ],
   "layouts": {

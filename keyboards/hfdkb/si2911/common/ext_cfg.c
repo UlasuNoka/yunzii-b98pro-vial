@@ -77,6 +77,18 @@ void ext_cfg_init(void) {
         ext_cfg.react_mode = REACT_MODE_RELEASE;
         dirty              = true;
     }
+    if (ext_cfg.per_key_enable > 1) {
+        ext_cfg.per_key_enable = 0;
+        dirty                  = true;
+    }
+    if (ext_cfg.per_key_profile >= 8) {
+        ext_cfg.per_key_profile = 0;
+        dirty                   = true;
+    }
+    if (ext_cfg.per_key_opaque > 1) {
+        ext_cfg.per_key_opaque = 0;
+        dirty                  = true;
+    }
 
     ext_cfg_loaded = true;
     if (dirty) {

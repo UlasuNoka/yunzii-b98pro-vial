@@ -39,6 +39,7 @@ enum multimode_keycodes {
     REACT_TOG,
     IND_MOD,
     IND_CLR,
+    PK_TOG,
 };
 
 typedef enum {

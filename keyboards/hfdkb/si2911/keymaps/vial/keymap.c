@@ -20,6 +20,7 @@
 #endif
 #include "dynamic_keymap.h"
 #include "ext_cfg.h"
+#include "perkey.h"
 #include "bled.h"
 #include "lib/lib8tion/lib8tion.h"
 #include "usb_main.h"
@@ -181,6 +182,13 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             return false;
         }
 
+        case PK_TOG: {
+            if (record->event.pressed) {
+                perkey_cycle_toggle();
+            }
+            return false;
+        }
+
         case WIN_TSK: {
             if (record->event.pressed) { register_code(KC_LWIN); register_code(KC_TAB); }
             else { unregister_code(KC_TAB); unregister_code(KC_LWIN); }
@@ -216,6 +224,7 @@ void keyboard_post_init_user(void) {
     }
 
     bled_init();
+    perkey_init();
 }
 
 void eeconfig_init_user(void) {
@@ -237,6 +246,7 @@ bool show_chrg      = false;
 bool show_chrg_full = false;
 
 bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
+    perkey_render(led_min, led_max);
     if (!backlight_sleep_flag) {
         bled_task();
         sled_task();
