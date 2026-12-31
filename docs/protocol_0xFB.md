@@ -221,7 +221,7 @@ Persists the staged `(profile, layer)` RAM buffer to its 4 KB flash sector and e
 Erases a single `(profile, layer)` sector or all 6 layers of a profile.
 
 - Request: `data[2] = profile (0..7)`, `data[3] = layer` (`0..5` or `0xFF` to erase all 6 layers of `profile`).
-- Behavior: erases sector(s), clears matching bit(s) in `valid_layer_mask[profile]`, exits live preview if it targeted erased data, and disables `ext_cfg.per_key_enable` (persisted) if the active profile now has zero valid layers.
+- Behavior: erases sector(s), clears matching bit(s) in `valid_layer_mask[profile]`, and exits live preview if it targeted erased data. Preserves `ext_cfg.per_key_enable` so users can immediately repaint an erased layer without re-enabling `PK_TOG` (empty layers transparently pass through the background animation).
 - Response (`status = 0x00`): `data[3] = profile`, `data[4] = layer`, `data[5] = valid_layer_mask[profile]`.
 
 ### `0x0A` `CMD_SET_RGB_FLAGS`

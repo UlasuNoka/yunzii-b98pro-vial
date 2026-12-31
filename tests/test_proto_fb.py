@@ -613,12 +613,16 @@ def run_tests() -> None:
         # Reading an unwritten layer returns ERR_EMPTY (0x05).
         assert send_hid(lib, bytes([0xFB, 0x06, 0, 0, 0, 4]))[2] == 0x05
 
-        # 10. CMD_PERKEY_ERASE (profile 2 entire profile 0xFF) disables per_key_enable when active.
+        # 10. CMD_PERKEY_ERASE (profile 2 entire profile 0xFF) preserves per_key_enable and falls back cleanly.
         lib.perkey_cycle_toggle()  # activates profile 2
         er = send_hid(lib, bytes([0xFB, 0x09, 2, 0xFF]))
         assert er[:6] == bytes([0xFB, 0x09, 0x00, 2, 0xFF, 0])
         cfg = send_hid(lib, bytes([0xFB, 0x03]))
-        assert cfg[19] == 0  # auto-disabled because active profile 2 became empty
+        assert cfg[19] == 1  # PK_TOG remains enabled after erasing active profile
+        lib.harness_set_layer(4)
+        lib.harness_fill_bg_leds(21, 31, 41)
+        lib.perkey_render(0, 100)
+        assert get_led(lib, 0) == (21, 31, 41)  # empty profile passes background through
 
         # 11. Corrupted flash sector CRC detection on load clears bitmask safely.
         lib.harness_corrupt_flash_byte(0x010000 + 5 * 0x8000 + 16, 0x55)

@@ -383,10 +383,5 @@ pk_status_t perkey_erase(uint8_t profile, uint8_t layer) {
         }
     }
 
-    if (ext_cfg.per_key_enable && ext_cfg.per_key_profile == profile && pk_valid_layer_mask[profile] == 0) {
-        ext_cfg.per_key_enable = 0;
-        ext_cfg_save();
-    }
-
     return PK_OK;
 }

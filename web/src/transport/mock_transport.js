@@ -516,10 +516,6 @@ export class MockTransport extends HidTransport {
           }
         }
         const mask = this._validLayerMask(p);
-        if (p === this.cfg.perKeyProfile && mask === 0 && this.cfg.perKeyEnable) {
-          this.cfg.perKeyEnable = 0;
-          this.eeWrites++;
-        }
         resp[3] = p;
         resp[4] = l;
         resp[5] = mask;

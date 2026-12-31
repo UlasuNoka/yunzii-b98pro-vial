@@ -222,10 +222,12 @@ test("0xFB Per-Key chunked write, live preview, CRC32 commit, read, and erase", 
   assert.equal(readBack.layerFlags, PK_OPAQUE.OPAQUE);
   assert.deepEqual(Array.from(readBack.rgb), Array.from(rgb));
 
-  // Erase entire profile 2.
+  // Erase entire profile 2 while active — PK_TOG must remain enabled.
+  await fb.setCfg({ perKeyEnable: true, perKeyProfile: 2 }, { persist: false });
   const er = await fb.perkeyErase(2, PK_ERASE_ALL_LAYERS);
   assert.equal(er.validLayerMask, 0);
   assert.equal(await fb.perkeyReadLayer(2, 4), null);
+  assert.equal((await fb.getCfg()).perKeyEnable, true);
 });
 
 test("VialRGB client enumerates 18 B98 effects (Direct + 17), sets mode safely, and blocks VIALRGB_EFFECT_OFF", async () => {
