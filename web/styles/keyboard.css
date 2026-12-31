@@ -1,0 +1,387 @@
+/* Unified YUNZII B98 PRO physical keyboard canvas (20.5u x 6.5u, 100 keys + Knob + BLED + SLED) */
+.kb-stage {
+  container-type: inline-size;
+  border-radius: 13px;
+  padding: 10px;
+  background: var(--bg-mat, rgba(30, 25, 28, 0.055));
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.04);
+  overflow: visible;
+}
+
+html[data-mode="dark"] .kb-stage {
+  background: #0c0c0e;
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+.kb-frame {
+  position: relative;
+  width: 100%;
+  min-width: 520px;
+  background: var(--kb-case);
+  border-radius: clamp(11px, 1.55cqi, 18px);
+  padding: 1.25cqi 1.45cqi 1.45cqi 1.9cqi;
+  border: 1px solid rgba(24, 20, 24, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.13),
+    0 6px 18px rgba(0, 0, 0, 0.09);
+  user-select: none;
+  transition: background var(--dur-mid) var(--ease), border-color var(--dur-mid) var(--ease);
+}
+
+html[data-mode="dark"] .kb-frame:not(.dim-plate) {
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.55),
+    0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+.kb-frame.dim-plate {
+  background: #1a1a1d;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.55),
+    0 8px 22px rgba(0, 0, 0, 0.32);
+}
+
+.kb-bled-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 1.0cqi;
+  padding: 0 0.15cqi;
+}
+
+.kb-bled-housing {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7cqi;
+  padding: 0.3cqi 0.85cqi;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.10);
+  font-size: clamp(9.5px, 1.05cqi, 11.5px);
+  color: var(--kb-legend);
+  white-space: nowrap;
+}
+
+.kb-frame.dim-plate .kb-bled-housing {
+  background: rgba(255, 255, 255, 0.06);
+  color: #a1a1a6;
+}
+
+.kb-led-pill {
+  width: clamp(12px, 1.65cqi, 18px);
+  height: clamp(5px, 0.7cqi, 7px);
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.34);
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.kb-led-pill:hover { transform: scale(1.12); }
+
+.kb-plate-well {
+  position: relative;
+  width: 100%;
+  padding: 0.6cqi;
+  border-radius: clamp(7px, 1.0cqi, 11px);
+  background: var(--kb-plate-bg, rgba(24, 20, 24, 0.16));
+  border: 1px solid rgba(20, 16, 20, 0.22);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.13);
+}
+
+html[data-mode="dark"] .kb-frame:not(.dim-plate) .kb-plate-well {
+  border-color: rgba(0, 0, 0, 0.65);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.48);
+}
+
+.kb-frame.dim-plate .kb-plate-well {
+  background: #101012;
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+.kb-plate {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 20.5 / 6.5;
+}
+
+.kb-caps-dot {
+  position: absolute;
+  left: 0.78cqi;
+  top: 59.5%;
+  width: clamp(2.5px, 0.32cqi, 4px);
+  height: clamp(8px, 1.15cqi, 12px);
+  border-radius: 2px;
+  background: rgba(24, 21, 24, 0.40);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+html[data-mode="dark"] .kb-caps-dot,
+.kb-frame.dim-plate .kb-caps-dot {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.kb-caps-dot.is-lit {
+  background: var(--accent);
+}
+
+.kb-key {
+  position: absolute;
+  border-radius: clamp(3.5px, 0.52cqi, 6px);
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 0.28cqi 0.38cqi;
+  font-size: clamp(6.8px, 0.98cqi, 10px);
+  font-weight: 500;
+  line-height: 1;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 90ms var(--ease), border-color 120ms var(--ease), background 120ms var(--ease);
+}
+
+.kb-key:hover {
+  z-index: 4;
+  border-color: var(--accent);
+}
+
+.kb-key:active { transform: translateY(1px); }
+
+.kb-key.is-selected {
+  z-index: 5;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.kb-key.has-led::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: clamp(3px, 0.45cqi, 5px);
+  box-shadow: inset 0 0 0 1.25px rgba(18, 16, 18, 0.24);
+  pointer-events: none;
+}
+
+.kb-key-led-bar {
+  position: absolute;
+  left: 0.28cqi;
+  right: 0.28cqi;
+  bottom: 0.28cqi;
+  height: clamp(3.5px, 0.55cqi, 6px);
+  border-radius: 2.5px;
+  border: 1px solid rgba(18, 16, 18, 0.34);
+  pointer-events: none;
+}
+
+.kb-frame.dim-plate .kb-key {
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.45);
+}
+
+.kb-frame.dim-plate .kb-key-led-bar {
+  height: clamp(4px, 0.6cqi, 6.5px);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.kb-key-label {
+  position: relative;
+  z-index: 2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.kb-key.is-km-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 -2px 0 rgba(0, 0, 0, 0.16);
+  z-index: 6;
+}
+
+.kb-key.is-km-trns .kb-key-label {
+  opacity: 0.48;
+  font-weight: 400;
+}
+
+/* Cat Knob v2 on keyboard canvas */
+.kb-knob {
+  position: absolute;
+  border-radius: 50%;
+  background: var(--kb-cat-bg);
+  color: var(--kb-knob-stroke, var(--kb-cat-stroke));
+  border: 1.5px solid rgba(0, 0, 0, 0.24);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.12);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.kb-knob svg { width: 66%; height: 66%; }
+.kb-knob:hover { border-color: var(--accent); }
+.kb-knob:active { transform: scale(0.94); }
+
+.kb-knob.is-km-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 -2px 0 rgba(0, 0, 0, 0.14);
+  z-index: 12;
+}
+
+.kb-frame.dim-plate .kb-knob {
+  background: #28282c;
+  color: #ededed;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+/* Orbital 3-bubble encoder popover */
+.knob-orbit-anchor {
+  position: absolute;
+  z-index: 40;
+}
+
+.knob-orbit-pop {
+  position: absolute;
+  right: -2px;
+  bottom: calc(100% + 10px);
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 8px 7px;
+  border-radius: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-float);
+  z-index: 45;
+  animation: orbitPopIn 140ms var(--ease);
+}
+
+.knob-orbit-pop::after {
+  content: "";
+  position: absolute;
+  right: 17px;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  background: var(--bg-card);
+  border-right: 1px solid var(--hairline-strong);
+  border-bottom: 1px solid var(--hairline-strong);
+  transform: rotate(45deg);
+}
+
+@keyframes orbitPopIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.knob-bubble {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 58px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  background: var(--bg-raised);
+  border: 1px solid var(--hairline);
+  color: var(--ink-1);
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.knob-bubble.is-side { transform: translateY(3px); }
+.knob-bubble.is-center { transform: translateY(-2px); }
+.knob-bubble:hover { border-color: var(--hairline-strong); background: var(--bg-input); }
+
+.knob-bubble.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.knob-bubble-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.knob-bubble.active .knob-bubble-top { color: var(--ink-1); }
+
+.knob-bubble-code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-1);
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* SLED 5-LED Cat Badge */
+.kb-sled-slot {
+  position: absolute;
+  border-radius: clamp(4px, 0.5cqi, 6px);
+  background: var(--kb-detail);
+  color: var(--kb-sled-ink, var(--kb-legend));
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1.5px 0 rgba(0, 0, 0, 0.16);
+  padding: 0.22cqi 0.24cqi 0.24cqi;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.kb-sled-slot:hover { border-color: var(--accent); }
+
+.kb-sled-cat {
+  display: grid;
+  place-items: center;
+  width: clamp(11px, 1.55cqi, 17px);
+  height: clamp(11px, 1.55cqi, 17px);
+  opacity: 0.88;
+  line-height: 1;
+}
+
+.kb-sled-cat svg { width: 100%; height: 100%; }
+
+.kb-sled-dots {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.15cqi;
+  width: 100%;
+  padding: 0.16cqi 0.2cqi;
+  border-radius: clamp(2px, 0.3cqi, 3.5px);
+  background: rgba(18, 16, 18, 0.86);
+  border: 0.5px solid rgba(0, 0, 0, 0.35);
+}
+
+.kb-sled-dot {
+  height: clamp(3px, 0.44cqi, 4.5px);
+  border-radius: 1.5px;
+}
+
+.kb-frame.dim-plate .kb-sled-slot {
+  background: #26262a;
+  color: #c8c8ce;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 -1.5px 0 rgba(0, 0, 0, 0.42);
+}

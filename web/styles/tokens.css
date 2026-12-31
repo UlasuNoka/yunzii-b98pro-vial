@@ -1,0 +1,60 @@
+/* YUNZII B98 PRO Studio — Design tokens (Warm Tactile Desk / Unslop) */
+:root {
+  --font-sans: 'Manrope', 'Onest', 'Segoe UI', 'SF Pro Text', 'Ubuntu', 'Noto Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', 'DejaVu Sans Mono', 'Ubuntu Mono', ui-monospace, monospace;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-mid: 200ms;
+  --dur-slow: 320ms;
+
+  /* Nested radius tokens (inner = outer - padding, >= 4px) */
+  --r-key: 5px;
+  --r-ctrl: 8px;
+  --r-card: 14px;
+  --r-panel: 18px;
+
+  /* Default Pink theme chrome tokens (overwritten dynamically by applyThemeTokens) */
+  --bg-sidebar: #f5f1f3;
+  --bg-page: #faf8f9;
+  --bg-card: #ffffff;
+  --bg-raised: #f1ebee;
+  --bg-input: #f6f2f4;
+
+  --ink-1: #21191c;
+  --ink-2: #5e5156;
+  --ink-3: #7c6e73;
+
+  --hairline: rgba(33, 25, 28, 0.08);
+  --hairline-strong: rgba(33, 25, 28, 0.16);
+
+  --accent: #c76891;
+  --accent-soft: rgba(199, 104, 145, 0.13);
+  --accent-ink: #ffffff;
+
+  --btn-primary-bg: #261c20;
+  --btn-primary-ink: #ffffff;
+  --btn-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+
+  --ok: #16a34a;
+  --ok-soft: rgba(22, 163, 74, 0.11);
+  --warn: #b45309;
+  --warn-soft: rgba(180, 83, 9, 0.11);
+  --err: #dc2626;
+  --err-soft: rgba(220, 38, 38, 0.11);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.12);
+
+  /* Active keyboard physical palette tokens */
+  --kb-case: #f8d8ec;
+  --kb-alpha: #f0eff5;
+  --kb-mod: #eddde9;
+  --kb-accent: #f4bed6;
+  --kb-detail: #efa7c3;
+  --kb-legend: #372a2a;
+  --kb-cat-bg: #f8d8ec;
+  --kb-cat-stroke: #372a2a;
+  --kb-knob-stroke: #372a2a;
+  --kb-sled-ink: #372a2a;
+}

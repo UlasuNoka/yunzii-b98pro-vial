@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="light" data-theme="pink">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YUNZII B98 PRO Studio — 0xFB Configurator</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/cat-knob-v2.svg" />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/base.css" />
+  <link rel="stylesheet" href="./styles/layout.css" />
+  <link rel="stylesheet" href="./styles/keyboard.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="brand-row">
+        <div id="brandMark" class="brand-mark" title="YUNZII B98 PRO Cat Knob v2"></div>
+        <div class="brand-text">
+          <div class="brand-title">B98 PRO Studio</div>
+          <div id="brandSub" class="brand-sub mono">0xFB v1 · Disconnected</div>
+        </div>
+      </div>
+
+      <button id="openCmdBtn" class="search-trigger" type="button">
+        <span class="search-trigger-left">
+          <span id="searchIconSlot"></span>
+          <span>Search</span>
+        </span>
+        <span class="search-trigger-keys">
+          <span class="keycap">Ctrl</span>
+          <span class="keycap">K</span>
+        </span>
+      </button>
+
+      <nav class="nav-group" id="sidebarNav"></nav>
+
+      <div class="sidebar-footer">
+        <div class="stack-8">
+          <div class="theme-mini-header">
+            <span>Theme</span>
+            <span id="sidebarThemeName" class="mono">Pink</span>
+          </div>
+          <div id="sidebarThemeDots" class="theme-dots"></div>
+        </div>
+        <button id="sidebarSettingsBtn" class="nav-item" data-nav="settings" type="button" style="width:100%;">
+          <span class="nav-icon" id="sidebarSettingsIcon"></span>
+          <span>Settings</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div id="mainColumn" class="main-column">
+      <header id="statusStrip" class="status-strip">
+        <div class="status-group">
+          <button id="mobileMenuBtn" class="mobile-menu-btn" type="button" aria-label="Toggle menu"></button>
+          <span class="status-item" style="color:var(--ink-1);font-weight:500;">
+            <span id="statusConnDot" class="status-dot off"></span>
+            <span>YUNZII B98 PRO</span>
+          </span>
+          <span class="status-sep status-hide-mobile-ov"></span>
+          <span class="status-item mono status-hide-mobile-ov" id="statusTransport">Disconnected</span>
+          <span class="status-sep status-hide-mobile-ov"></span>
+          <span class="status-item status-hide-mobile-ov" id="statusBattery"></span>
+          <span class="status-sep status-hide-mobile-ov"></span>
+          <span class="status-item mono status-hide-mobile-ov" id="statusProfileLayer">Offline</span>
+        </div>
+
+        <div class="status-group status-hide-mobile-ov">
+          <button id="stripConnectBtn" class="btn btn-sm btn-primary" type="button">Connect USB</button>
+          <button id="stripDemoBtn" class="btn btn-sm" type="button">Demo mode</button>
+          <button id="quickBackupBtn" class="btn btn-sm" type="button">Export backup</button>
+        </div>
+      </header>
+
+      <main id="pageContent" class="page-content"></main>
+    </div>
+  </div>
+
+  <!-- Ctrl+K Command Palette -->
+  <div id="cmdBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="cmd-dialog">
+      <div class="cmd-input-row">
+        <span id="cmdSearchIcon" style="color:var(--ink-3);display:grid;place-items:center;"></span>
+        <input id="cmdInput" class="cmd-input" type="text" placeholder="Search screens, actions, themes..." autocomplete="off" />
+        <span class="keycap">Esc</span>
+      </div>
+      <div id="cmdList" class="cmd-list"></div>
+      <div class="cmd-footer">
+        <span class="row-8" style="gap:6px">
+          <span class="keycap">↑</span><span class="keycap">↓</span>
+          <span>Navigate</span>
+          <span class="keycap">Enter</span>
+          <span>Run</span>
+        </span>
+        <span class="mono">0xFB Studio</span>
+      </div>
+    </div>
+  </div>
+
+  <input id="jsonImportInput" type="file" accept="application/json,.json" style="display:none" />
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

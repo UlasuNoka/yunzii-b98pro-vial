@@ -1,0 +1,726 @@
+import { applyThemeTokens } from "./data/themes.js";
+import { PK_CHUNK_MAX_LEDS, ProtoFbClient } from "./protocol/proto_fb.js";
+import { VialRgbClient } from "./protocol/vialrgb.js";
+import {
+  buildBackupPayload,
+  createStore,
+  formatUptime,
+  getActiveLayerObj,
+  getActiveTheme,
+  isConnected,
+  layerObjToRgb300,
+  modeToOpaqueFlag,
+  opaqueFlagToMode,
+  persistPrefs,
+  restoreBackupPayload,
+  rgb300ToKeysMap,
+  syncValidMasksToProfiles,
+} from "./state/store.js";
+import { MockTransport } from "./transport/mock_transport.js";
+import { WebHidTransport } from "./transport/webhid_transport.js";
+import {
+  downloadJson,
+  renderChrome,
+  renderCmdList,
+  showToast,
+  triggerJsonImport,
+} from "./ui/chrome.js";
+import { bindActions, renderActions } from "./ui/screens/actions.js";
+import { bindEffects, renderEffects, updateFxAnimationFrame } from "./ui/screens/effects.js";
+import { bindIndicators, renderIndicators } from "./ui/screens/indicators.js";
+import { bindKeymap, renderKeymap } from "./ui/screens/keymap.js";
+import { bindOverview, renderOverview } from "./ui/screens/overview.js";
+import { bindPerKey, renderPerKey } from "./ui/screens/perkey.js";
+import { bindQmkSettings, renderQmkSettings } from "./ui/screens/qmk.js";
+import { bindSettings, renderSettings } from "./ui/screens/settings.js";
+
+class StudioApp {
+  constructor() {
+    this.state = createStore();
+    this.transport = null;
+    this.fb = null;
+    this.vialRgb = null;
+
+    this._pageCleanups = [];
+    this._telemetryTimer = null;
+    this._previewHeartbeatTimer = null;
+    this._fxAnimTimer = null;
+    this._fxTick = 0;
+
+    // Throttled live-streaming buffers
+    this._pendingPkIndices = new Set();
+    this._pkFlushTimer = null;
+    this._cfgThrottleTimer = null;
+    this._pendingCfgPatch = {};
+    this._vialThrottleTimer = null;
+  }
+
+  boot() {
+    applyThemeTokens(getActiveTheme(this.state));
+    this._bindGlobalControls();
+    this.renderAll();
+
+    // Gentle animation loop for Effects preview canvas
+    this._fxAnimTimer = setInterval(() => {
+      this._fxTick += 1;
+      if (this.state.page === "effects") {
+        updateFxAnimationFrame(this.state, this._fxTick);
+      }
+    }, 160);
+
+    // Silent reconnect if user already granted WebHID permission to this origin
+    if (WebHidTransport.isSupported()) {
+      this.connectWebHid({ silent: true }).catch(() => {});
+    }
+  }
+
+  registerPageCleanup(fn) {
+    this._pageCleanups.push(fn);
+  }
+
+  _runPageCleanups() {
+    while (this._pageCleanups.length) {
+      const fn = this._pageCleanups.pop();
+      try { fn(); } catch { /* ignore */ }
+    }
+  }
+
+  renderChromeOnly() {
+    renderChrome(this);
+  }
+
+  renderPage() {
+    this._runPageCleanups();
+    const container = document.getElementById("pageContent");
+    const { page } = this.state;
+    if (page === "overview") { container.innerHTML = renderOverview(this.state); bindOverview(this); }
+    else if (page === "perkey") { container.innerHTML = renderPerKey(this.state); bindPerKey(this); }
+    else if (page === "effects") { container.innerHTML = renderEffects(this.state); bindEffects(this); }
+    else if (page === "indicators") { container.innerHTML = renderIndicators(this.state); bindIndicators(this); }
+    else if (page === "keymap") { container.innerHTML = renderKeymap(this.state); bindKeymap(this); }
+    else if (page === "actions") { container.innerHTML = renderActions(this.state); bindActions(this); }
+    else if (page === "qmk") { container.innerHTML = renderQmkSettings(this.state); bindQmkSettings(this); }
+    else { container.innerHTML = renderSettings(this.state); bindSettings(this); }
+  }
+
+  renderAll() {
+    renderChrome(this);
+    this.renderPage();
+  }
+
+  setTheme(id, silent = false) {
+    this.state.themeId = id;
+    persistPrefs(this.state);
+    applyThemeTokens(getActiveTheme(this.state));
+    this.renderAll();
+    if (!silent) showToast(`Theme: ${getActiveTheme(this.state).name}`);
+  }
+
+  async navigate(pageId) {
+    if (this.state.page === "perkey" && pageId !== "perkey" && this.state.pkLivePreview) {
+      await this.exitPerKeyPreview({ silent: true });
+    }
+    this.state.page = pageId;
+    this.state.kmOrbitOpen = false;
+    document.getElementById("sidebar").classList.remove("open");
+    this.renderAll();
+    if (pageId === "perkey" && isConnected(this.state)) {
+      this.readActivePerKeyLayer({ force: false });
+    }
+    const mc = document.getElementById("mainColumn");
+    if (mc) mc.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  /* -------------------------------------------------------------------------
+     Connection lifecycle (WebHID + MockTransport Demo Mode)
+     ------------------------------------------------------------------------- */
+  async connectWebHid({ silent = false } = {}) {
+    if (!WebHidTransport.isSupported()) {
+      if (!silent) showToast("WebHID unavailable (use Chromium/Edge over localhost or HTTPS)");
+      return false;
+    }
+    if (this.state.connMode === "webhid") return true;
+
+    try {
+      await this.disconnect({ silent: true });
+      const transport = new WebHidTransport();
+      const ok = await transport.connect({ silent });
+      if (!ok) return false;
+
+      await this._attachTransport(transport, "webhid");
+      showToast("Connected to YUNZII B98 PRO over USB");
+      return true;
+    } catch (err) {
+      if (!silent) showToast(err.message || "Failed to connect USB device");
+      return false;
+    }
+  }
+
+  async toggleDemoMode() {
+    if (this.state.connMode === "mock") {
+      await this.disconnect();
+      return;
+    }
+    if (this.state.connMode === "webhid") return;
+    const transport = new MockTransport({ seedDemoData: true });
+    await transport.connect();
+    await this._attachTransport(transport, "mock");
+    showToast("Demo mode active (Virtual B98 PRO · 0xFB + VialRGB)");
+  }
+
+  async _attachTransport(transport, mode) {
+    this.transport = transport;
+    this.fb = new ProtoFbClient(transport);
+    this.vialRgb = new VialRgbClient(transport);
+    this.state.connMode = mode;
+    this.state.connLabel = transport.label;
+
+    transport.onDisconnect(() => {
+      this._teardownSession("Keyboard disconnected");
+    });
+
+    await this._syncFromDevice();
+    this._startTelemetryPolling();
+    this.renderAll();
+  }
+
+  async disconnect({ silent = false } = {}) {
+    if (this.state.pkLivePreview && this.fb) {
+      try {
+        await this.fb.perkeyExitPreview(this.state.activeProfile, this.state.activeLayer, 0);
+      } catch {
+        // Ignore unplug errors on disconnect.
+      }
+    }
+    const prev = this.transport;
+    this._teardownSession(silent ? null : "Disconnected");
+    if (prev) {
+      await prev.disconnect();
+    }
+  }
+
+  _teardownSession(toastMsg) {
+    this._stopTimers();
+    this.transport = null;
+    this.fb = null;
+    this.vialRgb = null;
+    this.state.connMode = "disconnected";
+    this.state.connLabel = "Disconnected";
+    this.state.info = null;
+    this.state.telemetry = null;
+    this.state.pkLivePreview = false;
+    this.renderAll();
+    if (toastMsg) showToast(toastMsg);
+  }
+
+  async _syncFromDevice() {
+    if (!this.fb || !this.vialRgb) return;
+    const [info, tel, cfg] = await Promise.all([
+      this.fb.getInfo(),
+      this.fb.getTelemetry(),
+      this.fb.getCfg(),
+    ]);
+    this.state.info = info;
+    this.state.telemetry = tel;
+    Object.assign(this.state.cfg, cfg);
+    if (cfg.bledVal > 0) this.state.lastNonZeroBledVal = cfg.bledVal;
+    if (cfg.sledVal > 0) this.state.lastNonZeroSledVal = cfg.sledVal;
+    this.state.activeProfile = cfg.perKeyProfile;
+    this.state.matrix.flags = tel.rgbFlags;
+    syncValidMasksToProfiles(this.state, info.validLayerMasks);
+
+    try {
+      const [supported, curMode] = await Promise.all([
+        this.vialRgb.getSupported(),
+        this.vialRgb.getMode(),
+      ]);
+      if (supported.length > 0) {
+        this.state.matrix.supportedEffects = supported;
+      }
+      if (curMode.mode !== 0) {
+        this.state.matrix.mode = curMode.mode;
+      }
+      this.state.matrix.speed = curMode.speed;
+      this.state.matrix.hue = curMode.hue;
+      this.state.matrix.sat = curMode.sat;
+      this.state.matrix.val = curMode.val;
+    } catch {
+      // Keep default matrix list if VialRGB query is busy (e.g. unlock in progress).
+    }
+
+    await this.readActivePerKeyLayer({ force: true, silent: true });
+  }
+
+  _startTelemetryPolling() {
+    clearInterval(this._telemetryTimer);
+    this._telemetryTimer = setInterval(async () => {
+      if (!this.fb || !isConnected(this.state)) return;
+      try {
+        const tel = await this.fb.getTelemetry();
+        this.state.telemetry = tel;
+        this.state.matrix.flags = tel.rgbFlags;
+        this._patchLiveTelemetryDom();
+      } catch {
+        // Transient timeout; disconnect handler covers physical unplug.
+      }
+    }, 2000);
+  }
+
+  _patchLiveTelemetryDom() {
+    const tel = this.state.telemetry;
+    if (!tel) return;
+    renderChrome(this);
+    const upEl = document.getElementById("ovUptimeVal");
+    if (upEl) upEl.textContent = formatUptime(tel.uptimeMs);
+    const batEl = document.getElementById("ovBatVal");
+    if (batEl) batEl.textContent = `${tel.pvol}%`;
+    const capsDot = document.querySelector(".kb-caps-dot");
+    if (capsDot) capsDot.classList.toggle("is-lit", tel.locks.caps);
+  }
+
+  _stopTimers() {
+    clearInterval(this._telemetryTimer);
+    clearInterval(this._previewHeartbeatTimer);
+    clearTimeout(this._pkFlushTimer);
+    clearTimeout(this._cfgThrottleTimer);
+    clearTimeout(this._vialThrottleTimer);
+    this._telemetryTimer = null;
+    this._previewHeartbeatTimer = null;
+    this._pendingPkIndices.clear();
+    this._pendingCfgPatch = {};
+  }
+
+  /* -------------------------------------------------------------------------
+     0xFB Configuration & RGB Matrix Commands
+     ------------------------------------------------------------------------- */
+  async applyCfg(patch, { persist = true, toast = null, rerender = true } = {}) {
+    Object.assign(this.state.cfg, patch);
+    if (!this.fb || !isConnected(this.state)) {
+      if (rerender) this.renderAll();
+      return false;
+    }
+    try {
+      const updated = await this.fb.setCfg(patch, { persist });
+      Object.assign(this.state.cfg, updated);
+      if (rerender) this.renderAll();
+      if (toast) showToast(toast);
+      return true;
+    } catch (err) {
+      showToast(err.message || "Failed to update configuration");
+      return false;
+    }
+  }
+
+  applyCfgThrottled(patch, { persist = false } = {}) {
+    Object.assign(this._pendingCfgPatch, patch);
+    if (this._cfgThrottleTimer) return;
+    this._cfgThrottleTimer = setTimeout(async () => {
+      this._cfgThrottleTimer = null;
+      const batch = { ...this._pendingCfgPatch };
+      this._pendingCfgPatch = {};
+      if (!this.fb || !isConnected(this.state)) return;
+      try {
+        const updated = await this.fb.setCfg(batch, { persist });
+        Object.assign(this.state.cfg, updated);
+      } catch {
+        // Slider drag errors will surface on final onchange persist.
+      }
+    }, 55);
+  }
+
+  async togglePerKeyEnable() {
+    if (!isConnected(this.state)) {
+      showToast("Connect via USB cable or enable Demo mode first");
+      return;
+    }
+    const next = !this.state.cfg.perKeyEnable;
+    await this.applyCfg({ perKeyEnable: next }, {
+      persist: true,
+      toast: `Per-Key RGB ${next ? "enabled" : "disabled"}`,
+    });
+  }
+
+  async setMatrixFlags(flags, { persist = true } = {}) {
+    if (!this.fb || !isConnected(this.state)) {
+      showToast("Connect via USB cable or enable Demo mode first");
+      return;
+    }
+    try {
+      const res = await this.fb.setRgbFlags(flags, { persist });
+      this.state.matrix.flags = res.rgbFlags;
+      if (this.state.telemetry) {
+        this.state.telemetry.rgbFlags = res.rgbFlags;
+        this.state.telemetry.rgbEnabled = res.rgbEnabled;
+      }
+      this.renderAll();
+      showToast(`Matrix LEDs ${res.rgbEnabled ? "on" : "off"} (0x0A)`);
+    } catch (err) {
+      showToast(err.message || "Failed to toggle Matrix LEDs");
+    }
+  }
+
+  async pushVialRgbLive() {
+    if (!this.vialRgb || !isConnected(this.state)) return;
+    const m = this.state.matrix;
+    try {
+      await this.vialRgb.setMode({
+        mode: m.mode,
+        speed: m.speed,
+        hue: m.hue,
+        sat: m.sat,
+        val: m.val,
+      });
+    } catch (err) {
+      showToast(err.message || "VialRGB update failed");
+    }
+  }
+
+  pushVialRgbLiveThrottled() {
+    if (this._vialThrottleTimer) return;
+    this._vialThrottleTimer = setTimeout(() => {
+      this._vialThrottleTimer = null;
+      this.pushVialRgbLive();
+    }, 55);
+  }
+
+  async saveVialRgb() {
+    if (!this.vialRgb || !isConnected(this.state)) return;
+    try {
+      await this.pushVialRgbLive();
+      await this.vialRgb.save();
+      showToast("Saved RGB Matrix settings to EEPROM");
+    } catch (err) {
+      showToast(err.message || "Failed to save VialRGB settings");
+    }
+  }
+
+  /* -------------------------------------------------------------------------
+     Per-Key RGB Flash Sync, Streaming & Heartbeat
+     ------------------------------------------------------------------------- */
+  async selectPerKeySlot(profile, layer) {
+    this.state.activeProfile = profile;
+    this.state.activeLayer = layer;
+    this.state.pkDirty = false;
+    if (isConnected(this.state)) {
+      await this.readActivePerKeyLayer({ force: false, silent: true });
+      if (this.state.pkLivePreview) {
+        await this.pushFullLayerPreviewIfActive();
+      }
+    }
+    this.renderAll();
+  }
+
+  async readActivePerKeyLayer({ force = false, silent = false } = {}) {
+    if (!this.fb || !isConnected(this.state)) return;
+    const p = this.state.activeProfile;
+    const l = this.state.activeLayer;
+    const slot = this.state.profiles[p].layers[l];
+    if (slot.loaded && !force) return;
+
+    try {
+      const data = await this.fb.perkeyReadLayer(p, l);
+      if (data === null) {
+        slot.mode = "inherit";
+        slot.keys = {};
+        slot.flashValid = false;
+      } else {
+        slot.mode = opaqueFlagToMode(data.layerFlags);
+        slot.keys = rgb300ToKeysMap(data.rgb);
+        slot.flashValid = true;
+      }
+      slot.loaded = true;
+      this.state.pkDirty = false;
+      if (!silent) {
+        this.renderAll();
+        showToast(data ? `Loaded P${p} · L${l} from ZB25VQ80` : `P${p} · L${l} is empty in flash`);
+      }
+    } catch (err) {
+      if (!silent) showToast(err.message || "Failed to read Per-Key layer");
+    }
+  }
+
+  async togglePerKeyLivePreview() {
+    if (!this.fb || !isConnected(this.state)) return;
+    if (this.state.pkLivePreview) {
+      await this.exitPerKeyPreview();
+    } else {
+      this.state.pkLivePreview = true;
+      await this.pushFullLayerPreviewIfActive();
+      this._startPreviewHeartbeat();
+      this.renderPage();
+      showToast("Live preview on (15s keep-alive)");
+    }
+  }
+
+  async exitPerKeyPreview({ silent = false } = {}) {
+    clearInterval(this._previewHeartbeatTimer);
+    this._previewHeartbeatTimer = null;
+    clearTimeout(this._pkFlushTimer);
+    this._pkFlushTimer = null;
+    this._pendingPkIndices.clear();
+    this.state.pkLivePreview = false;
+
+    if (this.fb && isConnected(this.state)) {
+      try {
+        await this.fb.perkeyExitPreview(this.state.activeProfile, this.state.activeLayer, 0);
+      } catch {
+        // Ignore transport errors when exiting preview.
+      }
+    }
+    if (!silent) {
+      this.renderPage();
+      showToast("Live preview off");
+    }
+  }
+
+  _startPreviewHeartbeat() {
+    clearInterval(this._previewHeartbeatTimer);
+    this._previewHeartbeatTimer = setInterval(async () => {
+      if (!this.state.pkLivePreview || !this.fb || !isConnected(this.state)) return;
+      try {
+        const layerObj = getActiveLayerObj(this.state);
+        await this.fb.perkeyPreviewHeartbeat(
+          this.state.activeProfile,
+          this.state.activeLayer,
+          modeToOpaqueFlag(layerObj.mode)
+        );
+      } catch {
+        // Ignore transient timeout.
+      }
+    }, 15000);
+  }
+
+  async pushFullLayerPreviewIfActive() {
+    if (!this.state.pkLivePreview || !this.fb || !isConnected(this.state)) return;
+    const layerObj = getActiveLayerObj(this.state);
+    const rgb300 = layerObjToRgb300(layerObj);
+    try {
+      await this.fb.perkeyWriteLayer(
+        this.state.activeProfile,
+        this.state.activeLayer,
+        modeToOpaqueFlag(layerObj.mode),
+        rgb300,
+        { livePreview: true }
+      );
+    } catch (err) {
+      showToast(err.message || "Live preview write failed");
+    }
+  }
+
+  queuePerKeyLiveIndices(indices) {
+    if (!this.state.pkLivePreview || !this.fb || !isConnected(this.state)) return;
+    for (const idx of indices) this._pendingPkIndices.add(idx);
+    if (this._pkFlushTimer) return;
+
+    this._pkFlushTimer = setTimeout(async () => {
+      this._pkFlushTimer = null;
+      if (!this.state.pkLivePreview || !this.fb || !isConnected(this.state)) return;
+      const sorted = Array.from(this._pendingPkIndices).sort((a, b) => a - b);
+      this._pendingPkIndices.clear();
+      if (!sorted.length) return;
+
+      const layerObj = getActiveLayerObj(this.state);
+      const flags = modeToOpaqueFlag(layerObj.mode);
+      const rgb300 = layerObjToRgb300(layerObj);
+
+      // Group nearby indices into contiguous chunks of up to 8 LEDs per HID packet.
+      let i = 0;
+      while (i < sorted.length) {
+        const start = sorted[i];
+        let end = start;
+        while (i + 1 < sorted.length && sorted[i + 1] - start < PK_CHUNK_MAX_LEDS) {
+          i++;
+          end = sorted[i];
+        }
+        const count = end - start + 1;
+        const slice = rgb300.subarray(start * 3, (start + count) * 3);
+        try {
+          await this.fb.perkeyWriteChunk(
+            this.state.activeProfile,
+            this.state.activeLayer,
+            flags,
+            start,
+            slice,
+            { livePreview: true }
+          );
+        } catch {
+          break;
+        }
+        i++;
+      }
+    }, 45);
+  }
+
+  async commitActivePerKeyLayer() {
+    if (!this.fb || !isConnected(this.state)) return;
+    const p = this.state.activeProfile;
+    const l = this.state.activeLayer;
+    const layerObj = getActiveLayerObj(this.state);
+    const lflags = modeToOpaqueFlag(layerObj.mode);
+    const rgb300 = layerObjToRgb300(layerObj);
+
+    try {
+      await this.fb.perkeyWriteLayer(p, l, lflags, rgb300, { livePreview: false });
+      const res = await this.fb.perkeyCommit(p, l, { layerFlags: lflags, rgb300 });
+      layerObj.flashValid = true;
+      layerObj.crc32 = res.crc32;
+      layerObj.loaded = true;
+      this.state.pkDirty = false;
+      this.state.pkLivePreview = false;
+      clearInterval(this._previewHeartbeatTimer);
+      this._previewHeartbeatTimer = null;
+      if (this.state.info) {
+        this.state.info.validLayerMasks[p] = res.validLayerMask;
+      }
+      this.renderAll();
+      showToast(`Committed P${p} · L${l} (CRC 0x${res.crc32.toString(16).toUpperCase().padStart(8, "0")})`);
+    } catch (err) {
+      showToast(err.message || "Flash commit failed");
+    }
+  }
+
+  async eraseActivePerKeyLayer() {
+    const p = this.state.activeProfile;
+    const l = this.state.activeLayer;
+    const layerObj = getActiveLayerObj(this.state);
+
+    if (this.fb && isConnected(this.state)) {
+      if (!window.confirm(`Erase Per-Key Profile ${p}, Layer ${l} from ZB25VQ80 flash?`)) {
+        return;
+      }
+      try {
+        const res = await this.fb.perkeyErase(p, l);
+        layerObj.keys = {};
+        layerObj.mode = "inherit";
+        layerObj.flashValid = false;
+        layerObj.crc32 = 0;
+        layerObj.loaded = true;
+        this.state.pkDirty = false;
+        this.state.pkLivePreview = false;
+        clearInterval(this._previewHeartbeatTimer);
+        this._previewHeartbeatTimer = null;
+        if (this.state.info) {
+          this.state.info.validLayerMasks[p] = res.validLayerMask;
+        }
+        // Re-read cfg in case firmware auto-disabled per_key_enable on empty active profile.
+        const cfg = await this.fb.getCfg();
+        Object.assign(this.state.cfg, cfg);
+        this.renderAll();
+        showToast(`Erased P${p} · L${l} from flash`);
+      } catch (err) {
+        showToast(err.message || "Flash erase failed");
+      }
+    } else {
+      layerObj.keys = {};
+      layerObj.mode = "inherit";
+      this.state.pkDirty = true;
+      this.renderAll();
+      showToast(`Cleared local draft P${p} · L${l}`);
+    }
+  }
+
+  /* -------------------------------------------------------------------------
+     Backup / Command Palette / Global Shortcuts
+     ------------------------------------------------------------------------- */
+  exportFullBackup() {
+    downloadJson(buildBackupPayload(this.state), "yunzii-b98pro-backup.json");
+  }
+
+  importFullBackup() {
+    triggerJsonImport((json) => {
+      if (restoreBackupPayload(this.state, json)) {
+        applyThemeTokens(getActiveTheme(this.state));
+        this.renderAll();
+        showToast("Backup imported into local workspace");
+      } else {
+        showToast("Unrecognized backup format");
+      }
+    });
+  }
+
+  openCmdPalette() {
+    this.state.cmdOpen = true;
+    this.state.cmdQuery = "";
+    this.state.cmdSelectedIdx = 0;
+    document.getElementById("cmdBackdrop").classList.add("open");
+    const inp = document.getElementById("cmdInput");
+    inp.value = "";
+    renderCmdList(this);
+    setTimeout(() => inp.focus(), 10);
+  }
+
+  closeCmdPalette() {
+    this.state.cmdOpen = false;
+    document.getElementById("cmdBackdrop").classList.remove("open");
+  }
+
+  _bindGlobalControls() {
+    document.getElementById("openCmdBtn").onclick = () => this.openCmdPalette();
+    document.getElementById("quickBackupBtn").onclick = () => this.exportFullBackup();
+    document.getElementById("mobileMenuBtn").onclick = () => document.getElementById("sidebar").classList.toggle("open");
+    document.getElementById("stripConnectBtn").onclick = () => {
+      if (this.state.connMode === "webhid") this.disconnect();
+      else this.connectWebHid();
+    };
+    document.getElementById("stripDemoBtn").onclick = () => this.toggleDemoMode();
+
+    document.getElementById("cmdBackdrop").onclick = (e) => {
+      if (e.target.id === "cmdBackdrop") this.closeCmdPalette();
+    };
+    document.getElementById("cmdInput").oninput = (e) => {
+      this.state.cmdQuery = e.target.value;
+      this.state.cmdSelectedIdx = 0;
+      renderCmdList(this);
+    };
+
+    document.addEventListener("click", (e) => {
+      if (this.state.page === "keymap" && this.state.kmOrbitOpen) {
+        if (!e.target.closest(".knob-orbit-anchor")) {
+          this.state.kmOrbitOpen = false;
+          this.renderPage();
+        }
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        this.state.cmdOpen ? this.closeCmdPalette() : this.openCmdPalette();
+        return;
+      }
+      if (!this.state.cmdOpen) {
+        if (e.key === "Escape" && this.state.page === "keymap" && this.state.kmOrbitOpen) {
+          this.state.kmOrbitOpen = false;
+          this.renderPage();
+        }
+        return;
+      }
+      const list = renderCmdList(this);
+      if (e.key === "Escape") { e.preventDefault(); this.closeCmdPalette(); }
+      else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        this.state.cmdSelectedIdx = (this.state.cmdSelectedIdx + 1) % Math.max(1, list.length);
+        renderCmdList(this);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        this.state.cmdSelectedIdx = (this.state.cmdSelectedIdx - 1 + Math.max(1, list.length)) % Math.max(1, list.length);
+        renderCmdList(this);
+      } else if (e.key === "Enter" && list[this.state.cmdSelectedIdx]) {
+        e.preventDefault();
+        const item = list[this.state.cmdSelectedIdx];
+        this.closeCmdPalette();
+        item.run();
+      }
+    });
+
+    window.addEventListener("beforeunload", () => {
+      if (this.state.pkLivePreview && this.fb && isConnected(this.state)) {
+        this.fb.perkeyExitPreview(this.state.activeProfile, this.state.activeLayer, 0).catch(() => {});
+      }
+    });
+  }
+}
+
+const app = new StudioApp();
+app.boot();

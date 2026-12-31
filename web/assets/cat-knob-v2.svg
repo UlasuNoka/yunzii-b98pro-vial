@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <!-- YUNZII B98 PRO knob cat v2: refined mochi silhouette & breathable face -->
+  <path stroke-width="1.5" d="M12 20.5C6.5 20.5 2.1 18.8 2.1 13.7C2.1 9.6 4.4 4.8 7.2 4.6C8.8 4.5 9.8 6.0 12 6.0C14.2 6.0 15.2 4.5 16.8 4.6C19.6 4.8 21.9 9.6 21.9 13.7C21.9 18.8 17.5 20.5 12 20.5Z"/>
+  <!-- eyes: no inherited stroke so they stay crisp tiny dots -->
+  <circle cx="9.1" cy="13.75" r="0.82" fill="currentColor" stroke="none"/>
+  <circle cx="14.9" cy="13.75" r="0.82" fill="currentColor" stroke="none"/>
+  <!-- mouth: finer stroke, open lobes -->
+  <path stroke-width="0.85" d="M10.4 15.0C10.4 16.1 11.8 16.25 12 15.1C12.2 16.25 13.6 16.1 13.6 15.0"/>
+  <!-- whiskers: thin, fanned, generous spacing from outline & eyes -->
+  <path stroke-width="0.8" d="M4.35 12.25L6.25 12.85M4.15 14.3L6.1 14.3M4.4 16.35L6.25 15.75"/>
+  <path stroke-width="0.8" d="M19.65 12.25L17.75 12.85M19.85 14.3L17.9 14.3M19.6 16.35L17.75 15.75"/>
+</svg>
