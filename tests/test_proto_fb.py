@@ -28,7 +28,10 @@ MOCK_HEADERS = {
 #define EECONFIG_KB_DATA_SIZE 32
 #define LED_FLAG_NONE 0x00
 #define LED_FLAG_ALL 0xFF
+#define RGB_OFF 0, 0, 0
 #define MM_CABLE_PIN 9
+#define CAPS_WORD_ENABLE
+#define COMBO_ENABLE
 
 #define HSV_RED     0, 255, 255
 #define HSV_ORANGE 21, 255, 255
@@ -42,16 +45,32 @@ MOCK_HEADERS = {
 typedef struct { uint8_t h, s, v; } HSV;
 typedef struct { uint8_t r, g, b; } RGB;
 typedef struct { uint8_t dummy; } keyrecord_t;
+typedef uint8_t led_flags_t;
+typedef struct {
+    bool caps_lock;
+    bool num_lock;
+    bool scroll_lock;
+} led_t;
+typedef struct {
+    bool no_gui;
+    bool nkro;
+} keymap_config_t;
 
+extern keymap_config_t keymap_config;
 extern uint32_t mock_now_ms;
 extern uint32_t layer_state;
 extern uint32_t default_layer_state;
 extern uint8_t  mock_rgb_flags;
+extern bool     mock_rgb_enabled_cfg;
+extern uint32_t mock_rgb_ee_writes;
 extern uint8_t  mock_rgb_mode;
 extern uint8_t  mock_rgb_val;
 extern uint8_t  mock_cable_pin;
 extern bool     mock_charging;
 extern bool     mock_full;
+extern led_t    mock_host_leds;
+extern bool     mock_caps_word;
+extern bool     mock_combo_enabled;
 extern uint32_t mock_ee_user;
 extern uint8_t  mock_ee_kb[32];
 extern uint32_t mock_ee_user_writes;
@@ -61,10 +80,19 @@ extern uint8_t  mock_leds[107][3];
 uint32_t timer_read32(void);
 uint32_t timer_elapsed32(uint32_t last);
 uint8_t  get_highest_layer(uint32_t state);
-uint8_t  rgb_matrix_get_flags(void);
+led_t    host_keyboard_led_state(void);
+bool     is_caps_word_on(void);
+bool     is_combo_enabled(void);
+bool     rgb_matrix_is_enabled(void);
+void     rgb_matrix_enable(void);
+void     rgb_matrix_enable_noeeprom(void);
+led_flags_t rgb_matrix_get_flags(void);
+void     rgb_matrix_set_flags(led_flags_t flags);
+void     rgb_matrix_set_flags_noeeprom(led_flags_t flags);
 uint8_t  rgb_matrix_get_mode(void);
 uint8_t  rgb_matrix_get_val(void);
 void     rgb_matrix_set_color(int index, uint8_t r, uint8_t g, uint8_t b);
+void     rgb_matrix_set_color_all(uint8_t r, uint8_t g, uint8_t b);
 uint8_t  gpio_read_pin(uint8_t pin);
 RGB      hsv_to_rgb(HSV hsv);
 void     eeconfig_update_user(uint32_t val);
@@ -131,15 +159,21 @@ HARNESS_C = r"""
 #include "bled/bled.h"
 #include <string.h>
 
+keymap_config_t keymap_config = {0};
 uint32_t mock_now_ms = 1000;
 uint32_t layer_state = 0;
 uint32_t default_layer_state = 1; // Layer 0
 uint8_t  mock_rgb_flags = LED_FLAG_ALL;
+bool     mock_rgb_enabled_cfg = true;
+uint32_t mock_rgb_ee_writes = 0;
 uint8_t  mock_rgb_mode  = 1;
 uint8_t  mock_rgb_val   = 180;
 uint8_t  mock_cable_pin = 0; // active-low: 0 means cable plugged in
 bool     mock_charging  = true;
 bool     mock_full      = false;
+led_t    mock_host_leds = {0};
+bool     mock_caps_word = false;
+bool     mock_combo_enabled = true;
 uint32_t mock_ee_user   = 0;
 uint8_t  mock_ee_kb[32] = {0};
 uint32_t mock_ee_user_writes = 0;
@@ -170,11 +204,17 @@ void harness_reset(void) {
     layer_state = 0;
     default_layer_state = 1;
     mock_rgb_flags = LED_FLAG_ALL;
+    mock_rgb_enabled_cfg = true;
+    mock_rgb_ee_writes = 0;
     mock_rgb_mode  = 1;
     mock_rgb_val   = 180;
     mock_cable_pin = 0;
     mock_charging  = true;
     mock_full      = false;
+    mock_host_leds = (led_t){ .caps_lock = false, .num_lock = true, .scroll_lock = false };
+    keymap_config  = (keymap_config_t){ .no_gui = false, .nkro = true };
+    mock_caps_word = false;
+    mock_combo_enabled = true;
     mock_ee_user   = 0;
     memset(mock_ee_kb, 0, sizeof(mock_ee_kb));
     mock_ee_user_writes = 0;
@@ -199,6 +239,18 @@ void harness_set_layer(uint8_t layer) { layer_state = (1UL << layer); }
 void harness_set_devs(uint8_t d) { dev_info.devs = d; }
 void harness_set_rgb_val(uint8_t v) { mock_rgb_val = v; }
 void harness_set_rgb_flags(uint8_t f) { mock_rgb_flags = f; }
+void harness_set_rgb_enabled_cfg(bool e) { mock_rgb_enabled_cfg = e; }
+bool harness_get_rgb_enabled_cfg(void) { return mock_rgb_enabled_cfg; }
+uint32_t harness_get_rgb_ee_writes(void) { return mock_rgb_ee_writes; }
+void harness_set_locks(uint8_t mask) {
+    mock_host_leds.caps_lock   = (mask & (1U << 0)) != 0;
+    mock_host_leds.num_lock    = (mask & (1U << 1)) != 0;
+    mock_host_leds.scroll_lock = (mask & (1U << 2)) != 0;
+    keymap_config.no_gui       = (mask & (1U << 3)) != 0;
+    keymap_config.nkro         = (mask & (1U << 4)) != 0;
+    mock_caps_word             = (mask & (1U << 5)) != 0;
+    mock_combo_enabled         = (mask & (1U << 6)) != 0;
+}
 void harness_fill_bg_leds(uint8_t r, uint8_t g, uint8_t b) {
     for (int i = 0; i < 100; i++) { mock_leds[i][0] = r; mock_leds[i][1] = g; mock_leds[i][2] = b; }
 }
@@ -217,11 +269,22 @@ uint8_t  get_highest_layer(uint32_t state) {
     for (int i = 31; i >= 0; i--) { if (state & (1UL << i)) return (uint8_t)i; }
     return 0;
 }
-uint8_t rgb_matrix_get_flags(void) { return mock_rgb_flags; }
+led_t   host_keyboard_led_state(void) { return mock_host_leds; }
+bool    is_caps_word_on(void) { return mock_caps_word; }
+bool    is_combo_enabled(void) { return mock_combo_enabled; }
+bool    rgb_matrix_is_enabled(void) { return mock_rgb_enabled_cfg; }
+void    rgb_matrix_enable(void) { mock_rgb_enabled_cfg = true; mock_rgb_ee_writes++; }
+void    rgb_matrix_enable_noeeprom(void) { mock_rgb_enabled_cfg = true; }
+led_flags_t rgb_matrix_get_flags(void) { return mock_rgb_flags; }
+void    rgb_matrix_set_flags(led_flags_t flags) { mock_rgb_flags = flags; mock_rgb_ee_writes++; }
+void    rgb_matrix_set_flags_noeeprom(led_flags_t flags) { mock_rgb_flags = flags; }
 uint8_t rgb_matrix_get_mode(void) { return mock_rgb_mode; }
 uint8_t rgb_matrix_get_val(void) { return mock_rgb_val; }
 void    rgb_matrix_set_color(int index, uint8_t r, uint8_t g, uint8_t b) {
     if (index >= 0 && index < 107) { mock_leds[index][0] = r; mock_leds[index][1] = g; mock_leds[index][2] = b; }
+}
+void    rgb_matrix_set_color_all(uint8_t r, uint8_t g, uint8_t b) {
+    for (int i = 0; i < 107; i++) { mock_leds[i][0] = r; mock_leds[i][1] = g; mock_leds[i][2] = b; }
 }
 uint8_t gpio_read_pin(uint8_t pin) { (void)pin; return mock_cable_pin; }
 bool    is_charging(void) { return mock_charging; }
@@ -351,7 +414,7 @@ def run_tests() -> None:
         assert resp[16] == 0  # valid_profile_mask
         assert resp[17:25] == bytes(8)
 
-        # 3. CMD_GET_TELEMETRY.
+        # 3. CMD_GET_TELEMETRY (including locks bitmask and rgb_flags).
         resp = send_hid(lib, bytes([0xFB, 0x02]))
         assert resp[:3] == bytes([0xFB, 0x02, 0x00])
         assert resp[3] == 87  # pvol
@@ -361,6 +424,13 @@ def run_tests() -> None:
         assert resp[9] == 1  # rgb_enabled
         assert resp[11] == 180  # rgb_val
         assert struct.unpack_from("<I", resp, 12)[0] == 1000
+        assert resp[16] == ((1 << 1) | (1 << 4) | (1 << 6))  # num_lock + nkro + combos
+        assert resp[17] == 0xFF  # LED_FLAG_ALL
+
+        lib.harness_set_locks(0x7F)
+        resp = send_hid(lib, bytes([0xFB, 0x02]))
+        assert resp[16] == 0x7F
+        lib.harness_set_locks((1 << 1) | (1 << 4) | (1 << 6))
 
         # 4. CMD_GET_CFG / CMD_SET_CFG validation, live vs persist.
         ee_kb_before = lib.harness_get_ee_kb_writes()
@@ -560,7 +630,28 @@ def run_tests() -> None:
         assert get_led(lib, 0) == (12, 34, 56)  # fallback to background
         assert send_hid(lib, bytes([0xFB, 0x01]))[17 + 5] == 0  # cleared bad layer bit
 
-        print("[OK] All 11 protocol 0xFB & Per-Key C-harness integration tests passed")
+        # 12. CMD_SET_RGB_FLAGS (0x0A): safe matrix toggle without disabling rgb_matrix_config.enable.
+        assert send_hid(lib, bytes([0xFB, 0x0A, 0x04, 0]))[2] == 0x02  # invalid flags
+        assert send_hid(lib, bytes([0xFB, 0x0A, 0x00, 2]))[2] == 0x02  # invalid persist
+
+        rgb_ee_before = lib.harness_get_rgb_ee_writes()
+        lib.harness_fill_bg_leds(90, 80, 70)
+        lib.harness_set_rgb_enabled_cfg(False)  # simulate external VIALRGB_EFFECT_OFF
+        resp = send_hid(lib, bytes([0xFB, 0x0A, 0x00, 0]))  # LED_FLAG_NONE, RAM only
+        assert resp[:5] == bytes([0xFB, 0x0A, 0x00, 0x00, 0x00])
+        assert lib.harness_get_rgb_enabled_cfg() == 1  # re-enabled so indicator callbacks run
+        assert lib.harness_get_rgb_ee_writes() == rgb_ee_before
+        assert get_led(lib, 0) == (0, 0, 0)
+        tel = send_hid(lib, bytes([0xFB, 0x02]))
+        assert tel[9] == 0 and tel[17] == 0x00
+
+        resp = send_hid(lib, bytes([0xFB, 0x0A, 0xFF, 1]))  # LED_FLAG_ALL, persist
+        assert resp[:5] == bytes([0xFB, 0x0A, 0x00, 0xFF, 0x01])
+        assert lib.harness_get_rgb_ee_writes() == rgb_ee_before + 1
+        tel = send_hid(lib, bytes([0xFB, 0x02]))
+        assert tel[9] == 1 and tel[17] == 0xFF
+
+        print("[OK] All 12 protocol 0xFB & Per-Key C-harness integration tests passed")
 
 
 if __name__ == "__main__":

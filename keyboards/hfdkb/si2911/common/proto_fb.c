@@ -166,16 +166,33 @@ void proto_fb_handle(uint8_t *data, uint8_t length) {
             if (bts_info.bt_info.paired) bt_flags |= (1U << 0);
             if (bts_info.bt_info.pairing) bt_flags |= (1U << 1);
 
-            data[3]  = bts_info.bt_info.pvol;
-            data[4]  = charge_flags;
-            data[5]  = dev_info.devs;
-            data[6]  = bt_flags;
-            data[7]  = get_highest_layer(layer_state | default_layer_state);
-            data[8]  = get_highest_layer(default_layer_state);
-            data[9]  = (rgb_matrix_get_flags() != LED_FLAG_NONE && !backlight_sleep_flag) ? 1U : 0U;
-            data[10] = rgb_matrix_get_mode();
-            data[11] = rgb_matrix_get_val();
+            uint8_t locks = 0;
+            led_t   leds  = host_keyboard_led_state();
+            if (leds.caps_lock) locks |= (1U << 0);
+            if (leds.num_lock) locks |= (1U << 1);
+            if (leds.scroll_lock) locks |= (1U << 2);
+            if (keymap_config.no_gui) locks |= (1U << 3);
+            if (keymap_config.nkro) locks |= (1U << 4);
+#ifdef CAPS_WORD_ENABLE
+            if (is_caps_word_on()) locks |= (1U << 5);
+#endif
+#ifdef COMBO_ENABLE
+            if (is_combo_enabled()) locks |= (1U << 6);
+#endif
+
+            uint8_t rgb_flags = rgb_matrix_get_flags();
+            data[3]           = bts_info.bt_info.pvol;
+            data[4]           = charge_flags;
+            data[5]           = dev_info.devs;
+            data[6]           = bt_flags;
+            data[7]           = get_highest_layer(layer_state | default_layer_state);
+            data[8]           = get_highest_layer(default_layer_state);
+            data[9]           = (rgb_flags != LED_FLAG_NONE && !backlight_sleep_flag) ? 1U : 0U;
+            data[10]          = rgb_matrix_get_mode();
+            data[11]          = rgb_matrix_get_val();
             put_u32_le(&data[12], timer_read32());
+            data[16] = locks;
+            data[17] = rgb_flags;
             break;
         }
 
@@ -266,6 +283,34 @@ void proto_fb_handle(uint8_t *data, uint8_t length) {
                 data[4] = layer;
                 data[5] = perkey_get_valid_layer_mask(profile);
             }
+            break;
+        }
+
+        case CMD_FB_SET_RGB_FLAGS: {
+            uint8_t flags   = req[2];
+            uint8_t persist = req[3];
+            if ((flags != LED_FLAG_NONE && flags != LED_FLAG_ALL) || persist > 1) {
+                status = PROTO_FB_ERR_INVALID_ARG;
+                break;
+            }
+            // Keep rgb_matrix_config.enable active so BLED/SLED/status indicator callbacks keep running.
+            if (!rgb_matrix_is_enabled()) {
+                if (persist) {
+                    rgb_matrix_enable();
+                } else {
+                    rgb_matrix_enable_noeeprom();
+                }
+            }
+            if (persist) {
+                rgb_matrix_set_flags(flags);
+            } else {
+                rgb_matrix_set_flags_noeeprom(flags);
+            }
+            if (flags == LED_FLAG_NONE) {
+                rgb_matrix_set_color_all(RGB_OFF);
+            }
+            data[3] = rgb_matrix_get_flags();
+            data[4] = (data[3] != LED_FLAG_NONE && !backlight_sleep_flag) ? 1U : 0U;
             break;
         }
 

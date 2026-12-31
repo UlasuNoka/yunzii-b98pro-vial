@@ -17,7 +17,7 @@ Request (Host -> Keyboard, 32 bytes):
 | Offset | Size | Field | Description |
 | :--- | :---: | :--- | :--- |
 | `0` | 1 | `prefix` | Always `0xFB` |
-| `1` | 1 | `cmd` | Command ID (`0x01..0x09`) |
+| `1` | 1 | `cmd` | Command ID (`0x01..0x0A`) |
 | `2..31` | 30 | `args` | Command-specific arguments |
 
 Response (Keyboard -> Host, 32 bytes):
@@ -103,6 +103,8 @@ Returns live battery, wireless link, layer, RGB, and uptime state.
 | `10` | 1 | `rgb_mode` | Current `rgb_matrix_config.mode` |
 | `11` | 1 | `rgb_val` | Current `rgb_matrix_get_val()` (`0..180`) |
 | `12..15` | 4 | `uptime_ms` | `timer_read32()` (`u32 LE`) |
+| `16` | 1 | `locks` | `bit0`: Caps Lock, `bit1`: Num Lock, `bit2`: Scroll Lock, `bit3`: Win Lock (`no_gui`), `bit4`: NKRO, `bit5`: Caps Word, `bit6`: Combos enabled |
+| `17` | 1 | `rgb_flags` | Current `rgb_matrix_get_flags()` (`0x00` = `LED_FLAG_NONE`, `0xFF` = `LED_FLAG_ALL`) |
 
 ### `0x03` `CMD_GET_CFG`
 
@@ -221,3 +223,16 @@ Erases a single `(profile, layer)` sector or all 6 layers of a profile.
 - Request: `data[2] = profile (0..7)`, `data[3] = layer` (`0..5` or `0xFF` to erase all 6 layers of `profile`).
 - Behavior: erases sector(s), clears matching bit(s) in `valid_layer_mask[profile]`, exits live preview if it targeted erased data, and disables `ext_cfg.per_key_enable` (persisted) if the active profile now has zero valid layers.
 - Response (`status = 0x00`): `data[3] = profile`, `data[4] = layer`, `data[5] = valid_layer_mask[profile]`.
+
+### `0x0A` `CMD_SET_RGB_FLAGS`
+
+Safely toggles main matrix LEDs (`LED_FLAG_NONE` / `LED_FLAG_ALL`) without disabling `rgb_matrix_config.enable`, preserving `rgb_matrix_indicators_advanced_user()` for BLED, SLED, and status indicators.
+
+- Request:
+  - `data[2] = flags`: `0x00` (`LED_FLAG_NONE`, matrix off) or `0xFF` (`LED_FLAG_ALL`, matrix on). Any other value returns `ERR_INVALID_ARG`.
+  - `data[3] = persist`: `0` (RAM only) or `1` (persist to EEPROM).
+- Behavior:
+  - Ensures `rgb_matrix_config.enable` is active (re-enabling via `rgb_matrix_enable()` or `rgb_matrix_enable_noeeprom()` if it was disabled externally).
+  - Applies `flags` via `rgb_matrix_set_flags()` / `rgb_matrix_set_flags_noeeprom()`.
+  - When `flags == 0x00`, immediately clears all matrix LEDs (`rgb_matrix_set_color_all(0, 0, 0)`).
+- Response (`status = 0x00`): `data[3] = rgb_flags`, `data[4] = rgb_enabled` (`1` if `rgb_flags != 0x00` and not sleeping, else `0`).

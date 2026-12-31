@@ -15,6 +15,7 @@ enum proto_fb_cmd {
     CMD_FB_PERKEY_WRITE_CHUNK    = 0x07,
     CMD_FB_PERKEY_COMMIT         = 0x08,
     CMD_FB_PERKEY_ERASE          = 0x09,
+    CMD_FB_SET_RGB_FLAGS         = 0x0A,
 };
 
 enum proto_fb_status {
