@@ -11,14 +11,21 @@ function computeLowBatHex(hex) {
   return rgbToHex(r * LOW_BAT_DIM_FACTOR, g * LOW_BAT_DIM_FACTOR, b * LOW_BAT_DIM_FACTOR);
 }
 
+function getIndBadgeMeta(conn, saveState) {
+  if (!conn) return { text: "Offline draft", cls: "" };
+  if (saveState === "saving") return { text: "Saving…", cls: "warn" };
+  if (saveState === "error") return { text: "Save failed", cls: "warn" };
+  return { text: "Saved in EEPROM", cls: "ok" };
+}
+
 export function renderIndicators(state) {
   const conn = isConnected(state);
   const indHex = getIndColorHex(state);
   const dimmedHex = computeLowBatHex(indHex);
-  const usbDisabledAttr = conn ? "" : `disabled title="Connect via USB cable or enable Demo mode"`;
   const activePreset = state.cfg.indColorIdx < IND_PRESETS.length
     ? IND_PRESETS[state.cfg.indColorIdx].name
     : "Custom RGB (0xFF)";
+  const badge = getIndBadgeMeta(conn, state.cfgSaveState);
 
   return `
     <div class="page-header">
@@ -26,9 +33,7 @@ export function renderIndicators(state) {
         <h1 class="page-title">Indicators &amp; Sleep</h1>
         <p class="page-desc">Win/Num Lock indicator visibility, color presets (0 = White .. 7 = Purple / Custom), reactive trigger, and power timers</p>
       </div>
-      <span id="indStatusBadge" class="quiet-tag ${!conn ? "" : state.indicatorsDirty ? "warn" : "ok"} mono">
-        ${!conn ? "Offline draft" : state.indicatorsDirty ? "Modified in RAM" : "Synced · ext_cfg"}
-      </span>
+      <span id="indStatusBadge" class="quiet-tag ${badge.cls} mono">${badge.text}</span>
     </div>
 
     ${renderOfflineBanner(state)}
@@ -118,7 +123,7 @@ export function renderIndicators(state) {
         </div>
       </div>
 
-      <!-- Right: Sleep Timers + Live vs Save -->
+      <!-- Right: Sleep Timers + Persistence summary -->
       <div class="stack-16">
         <div class="card stack-16">
           <div class="card-head" style="margin-bottom:0">
@@ -156,34 +161,29 @@ export function renderIndicators(state) {
           </div>
         </div>
 
-        <div class="card stack-12">
-          <h2 class="card-title">Apply mode</h2>
+        <div class="card stack-8">
+          <h2 class="card-title">Automatic EEPROM sync</h2>
           <p class="text-secondary" style="margin:0;">
-            <strong>Apply live</strong> tests settings immediately in RAM over <span class="mono">0xFB</span> (<span class="mono">persist=0</span>) without flash wear. <strong>Save to EEPROM</strong> writes <span class="mono">ext_cfg</span> permanently (<span class="mono">persist=1</span>).
+            Slider and color drags stream live to RAM (<span class="mono">persist=0</span>) with zero flash wear, then save automatically to <span class="mono">ext_cfg</span> EEPROM (<span class="mono">persist=1</span>) on release or button click.
           </p>
-          ${!conn ? `<div class="text-muted">Connect via USB cable or enable Demo mode to apply live or save to EEPROM.</div>` : ""}
-          <div class="row-8" style="padding-top:4px;">
-            <button class="btn" id="indLiveBtn" style="flex:1;" type="button" ${usbDisabledAttr}>Apply live (RAM)</button>
-            <button class="btn btn-primary" id="indSaveBtn" style="flex:1;" type="button" ${usbDisabledAttr}>Save to EEPROM</button>
-          </div>
+          ${!conn ? `<div class="text-muted">Currently in offline preview — connect via USB cable or enable Demo mode to sync with hardware.</div>` : ""}
         </div>
       </div>
     </section>
   `;
 }
 
+export function patchIndicatorsSaveDom(state) {
+  const badge = document.getElementById("indStatusBadge");
+  if (!badge) return;
+  const m = getIndBadgeMeta(isConnected(state), state.cfgSaveState);
+  badge.className = `quiet-tag ${m.cls} mono`;
+  badge.textContent = m.text;
+}
+
 export function bindIndicators(app) {
   const { state } = app;
   bindOfflineBanner(app);
-
-  const markIndDirty = () => {
-    state.indicatorsDirty = true;
-    const badge = document.getElementById("indStatusBadge");
-    if (badge && isConnected(state)) {
-      badge.className = "quiet-tag warn mono";
-      badge.textContent = "Modified in RAM";
-    }
-  };
 
   const syncIndColorDom = (hex, presetIdx = IND_COLOR_CUSTOM) => {
     const upper = hex.toUpperCase();
@@ -192,7 +192,6 @@ export function bindIndicators(app) {
     state.cfg.indR = r;
     state.cfg.indG = g;
     state.cfg.indB = b;
-    markIndDirty();
 
     const picker = document.getElementById("indColorPicker");
     const hexInp = document.getElementById("indHexInput");
@@ -207,34 +206,55 @@ export function bindIndicators(app) {
     document.querySelectorAll("[data-ind-preset]").forEach((btn) => {
       btn.classList.toggle("active", Number(btn.dataset.indPreset) === presetIdx);
     });
+    return { r, g, b };
   };
 
   document.querySelectorAll("[data-ind-mode]").forEach((b) => {
     b.onclick = () => {
-      state.cfg.indMode = Number(b.dataset.indMode);
-      state.indicatorsDirty = true;
-      app.renderAll();
+      const indMode = Number(b.dataset.indMode);
+      app.applyCfg({ indMode }, { persist: true, rerender: true });
     };
   });
 
   document.querySelectorAll("[data-ind-preset]").forEach((b) => {
     b.onclick = () => {
       const p = IND_PRESETS[Number(b.dataset.indPreset)];
-      if (p) syncIndColorDom(p.hex, p.id);
+      if (!p) return;
+      syncIndColorDom(p.hex, p.id);
+      app.applyCfg({ indColorIdx: p.id, indR: p.r, indG: p.g, indB: p.b }, { persist: true, rerender: false });
     };
   });
 
-  document.getElementById("indColorPicker").oninput = (e) => syncIndColorDom(e.target.value, IND_COLOR_CUSTOM);
-  document.getElementById("indHexInput").oninput = (e) => {
+  const colorPicker = document.getElementById("indColorPicker");
+  colorPicker.oninput = (e) => {
+    const { r, g, b } = syncIndColorDom(e.target.value, IND_COLOR_CUSTOM);
+    app.applyCfgThrottled({ indColorIdx: IND_COLOR_CUSTOM, indR: r, indG: g, indB: b }, { persist: false });
+  };
+  colorPicker.onchange = (e) => {
+    const { r, g, b } = syncIndColorDom(e.target.value, IND_COLOR_CUSTOM);
+    app.applyCfg({ indColorIdx: IND_COLOR_CUSTOM, indR: r, indG: g, indB: b }, { persist: true, rerender: false });
+  };
+
+  const hexInput = document.getElementById("indHexInput");
+  hexInput.oninput = (e) => {
     const v = e.target.value.trim();
-    if (/^#[0-9a-fA-F]{6}$/.test(v)) syncIndColorDom(v, IND_COLOR_CUSTOM);
+    if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+      const { r, g, b } = syncIndColorDom(v, IND_COLOR_CUSTOM);
+      app.applyCfgThrottled({ indColorIdx: IND_COLOR_CUSTOM, indR: r, indG: g, indB: b }, { persist: false });
+    }
+  };
+  hexInput.onchange = (e) => {
+    const v = e.target.value.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+      const { r, g, b } = syncIndColorDom(v, IND_COLOR_CUSTOM);
+      app.applyCfg({ indColorIdx: IND_COLOR_CUSTOM, indR: r, indG: g, indB: b }, { persist: true, rerender: false });
+    }
   };
 
   document.querySelectorAll("[data-react-mode]").forEach((b) => {
     b.onclick = () => {
-      state.cfg.reactMode = Number(b.dataset.reactMode);
-      state.indicatorsDirty = true;
-      app.renderPage();
+      const reactMode = Number(b.dataset.reactMode);
+      app.applyCfg({ reactMode }, { persist: true, rerender: true });
     };
   });
 
@@ -284,36 +304,33 @@ export function bindIndicators(app) {
     document.getElementById("deepSleepVal").textContent = state.cfg.deepSleepMin === 0 ? "Never" : `${state.cfg.deepSleepMin} min`;
     document.getElementById("ledOffMeta").textContent = state.cfg.ledOffMin === 0 ? "Disabled" : `${state.cfg.ledOffMin} min idle`;
     document.getElementById("deepSleepMeta").textContent = state.cfg.deepSleepMin === 0 ? "Disabled" : `${state.cfg.deepSleepMin} min idle`;
-    markIndDirty();
-  };
-  document.getElementById("ledOffRange").oninput = (e) => {
-    state.cfg.ledOffMin = Number(e.target.value);
-    syncSleepDom();
-  };
-  document.getElementById("deepSleepRange").oninput = (e) => {
-    state.cfg.deepSleepMin = Number(e.target.value);
-    syncSleepDom();
   };
 
-  const buildPayload = () => ({
-    indMode: state.cfg.indMode,
-    indColorIdx: state.cfg.indColorIdx,
-    indR: state.cfg.indR,
-    indG: state.cfg.indG,
-    indB: state.cfg.indB,
-    reactMode: state.cfg.reactMode,
-    ledOffMin: state.cfg.ledOffMin,
-    deepSleepMin: state.cfg.deepSleepMin,
-  });
-
-  document.getElementById("indLiveBtn").onclick = () => {
-    app.applyCfg(buildPayload(), { persist: false, toast: "Applied live to RAM (persist=0)" });
+  const ledOffEl = document.getElementById("ledOffRange");
+  ledOffEl.oninput = (e) => {
+    const v = Number(e.target.value);
+    state.cfg.ledOffMin = v;
+    syncSleepDom();
+    app.applyCfgThrottled({ ledOffMin: v }, { persist: false });
   };
-  document.getElementById("indSaveBtn").onclick = async () => {
-    const ok = await app.applyCfg(buildPayload(), { persist: true, toast: "Saved ext_cfg to EEPROM (persist=1)" });
-    if (ok) {
-      state.indicatorsDirty = false;
-      app.renderPage();
-    }
+  ledOffEl.onchange = (e) => {
+    const v = Number(e.target.value);
+    state.cfg.ledOffMin = v;
+    syncSleepDom();
+    app.applyCfg({ ledOffMin: v }, { persist: true, rerender: false });
+  };
+
+  const deepSleepEl = document.getElementById("deepSleepRange");
+  deepSleepEl.oninput = (e) => {
+    const v = Number(e.target.value);
+    state.cfg.deepSleepMin = v;
+    syncSleepDom();
+    app.applyCfgThrottled({ deepSleepMin: v }, { persist: false });
+  };
+  deepSleepEl.onchange = (e) => {
+    const v = Number(e.target.value);
+    state.cfg.deepSleepMin = v;
+    syncSleepDom();
+    app.applyCfg({ deepSleepMin: v }, { persist: true, rerender: false });
   };
 }

@@ -31,6 +31,22 @@ export const HW_SPEC = Object.freeze({
 export const BLED_MODES = Object.freeze(["Flow", "Neon", "Breathing", "Solid"]);
 export const SLED_MODES = Object.freeze(["Flow", "Cycle", "Neon", "Breathing", "Solid"]);
 
+// Verified control usage from keyboards/hfdkb/si2911/bled/bled.c.
+export const BLED_MODE_META = Object.freeze([
+  { id: 0, name: "Flow", usesColor: false, usesSpeed: true, colorHint: "Full rainbow flow (color unused)" },
+  { id: 1, name: "Neon", usesColor: false, usesSpeed: true, colorHint: "Automatic hue cycle (color unused)" },
+  { id: 2, name: "Breathing", usesColor: true, usesSpeed: true, colorHint: "", speedHint: "" },
+  { id: 3, name: "Solid", usesColor: true, usesSpeed: false, colorHint: "", speedHint: "Static color (speed unused)" },
+]);
+
+export const SLED_MODE_META = Object.freeze([
+  { id: 0, name: "Flow", usesColor: false, usesSpeed: true, colorHint: "Full rainbow flow (color unused)" },
+  { id: 1, name: "Cycle", usesColor: true, usesSpeed: true, colorHint: "", speedHint: "" },
+  { id: 2, name: "Neon", usesColor: false, usesSpeed: true, colorHint: "Automatic hue cycle (color unused)" },
+  { id: 3, name: "Breathing", usesColor: true, usesSpeed: true, colorHint: "", speedHint: "" },
+  { id: 4, name: "Solid", usesColor: true, usesSpeed: false, colorHint: "", speedHint: "Static color (speed unused)" },
+]);
+
 // Matches bled_color_preset_t in bled/bled.h:
 // 0 = COLOR_RAINBOW (SLED only), 1..8 = COLOR_RED..COLOR_WHITE (both BLED and SLED).
 export const AUX_COLORS = Object.freeze([

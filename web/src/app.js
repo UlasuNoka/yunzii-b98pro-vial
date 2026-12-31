@@ -26,8 +26,8 @@ import {
   triggerJsonImport,
 } from "./ui/chrome.js";
 import { bindActions, renderActions } from "./ui/screens/actions.js";
-import { bindEffects, renderEffects, updateFxAnimationFrame } from "./ui/screens/effects.js";
-import { bindIndicators, renderIndicators } from "./ui/screens/indicators.js";
+import { bindEffects, patchEffectsSaveDom, renderEffects, updateFxAnimationFrame } from "./ui/screens/effects.js";
+import { bindIndicators, patchIndicatorsSaveDom, renderIndicators } from "./ui/screens/indicators.js";
 import { bindKeymap, renderKeymap } from "./ui/screens/keymap.js";
 import { bindOverview, patchOverviewDom, renderOverview } from "./ui/screens/overview.js";
 import { bindPerKey, patchPerKeySyncDom, renderPerKey } from "./ui/screens/perkey.js";
@@ -60,6 +60,7 @@ class StudioApp {
     this._cfgThrottleTimer = null;
     this._pendingCfgPatch = {};
     this._vialThrottleTimer = null;
+    this._vialSaveTimer = null;
   }
 
   boot() {
@@ -131,6 +132,9 @@ class StudioApp {
       if (this.state.pkLivePreview) {
         await this.exitPerKeyPreview({ silent: true });
       }
+    }
+    if (this.state.page === "effects" && pageId !== "effects" && this._vialSaveTimer && isConnected(this.state)) {
+      await this.saveVialRgb({ silentToast: true });
     }
 
     this.state.page = pageId;
@@ -234,6 +238,8 @@ class StudioApp {
     this.state.telemetry = null;
     this.state.pkLivePreview = false;
     this.state.pkSaveState = "idle";
+    this.state.matrix.saveState = "idle";
+    this.state.cfgSaveState = "idle";
     this.renderAll();
     if (toastMsg) showToast(toastMsg);
   }
@@ -252,6 +258,8 @@ class StudioApp {
     if (cfg.sledVal > 0) this.state.lastNonZeroSledVal = cfg.sledVal;
     this.state.activeProfile = cfg.perKeyProfile;
     this.state.matrix.flags = tel.rgbFlags;
+    this.state.matrix.saveState = "saved";
+    this.state.cfgSaveState = "saved";
     syncValidMasksToProfiles(this.state, info.validLayerMasks);
 
     try {
@@ -314,6 +322,11 @@ class StudioApp {
     }
   }
 
+  _patchSaveBadges() {
+    if (this.state.page === "effects") patchEffectsSaveDom(this.state);
+    else if (this.state.page === "indicators") patchIndicatorsSaveDom(this.state);
+  }
+
   _stopTimers() {
     clearInterval(this._telemetryTimer);
     clearInterval(this._previewHeartbeatTimer);
@@ -321,6 +334,7 @@ class StudioApp {
     clearTimeout(this._pkAutoCommitTimer);
     clearTimeout(this._cfgThrottleTimer);
     clearTimeout(this._vialThrottleTimer);
+    clearTimeout(this._vialSaveTimer);
     this._telemetryTimer = null;
     this._telemetryInFlight = false;
     this._cfgWriteInFlight = false;
@@ -329,6 +343,7 @@ class StudioApp {
     this._pkAutoCommitTimer = null;
     this._cfgThrottleTimer = null;
     this._vialThrottleTimer = null;
+    this._vialSaveTimer = null;
     this._pendingPkIndices.clear();
     this._pendingCfgPatch = {};
   }
@@ -343,14 +358,22 @@ class StudioApp {
       return false;
     }
     this._cfgWriteInFlight = true;
+    this.state.cfgSaveState = "saving";
+    this._patchSaveBadges();
     try {
       const updated = await this.fb.setCfg(patch, { persist });
       Object.assign(this.state.cfg, updated);
+      this.state.cfgSaveState = persist ? "saved" : "saving";
       if (rerender) this.renderAll();
-      else patchChromeLive(this.state);
+      else {
+        patchChromeLive(this.state);
+        this._patchSaveBadges();
+      }
       if (toast) showToast(toast);
       return true;
     } catch (err) {
+      this.state.cfgSaveState = "error";
+      this._patchSaveBadges();
       showToast(err.message || "Failed to update configuration");
       return false;
     } finally {
@@ -360,6 +383,10 @@ class StudioApp {
 
   applyCfgThrottled(patch, { persist = false } = {}) {
     Object.assign(this._pendingCfgPatch, patch);
+    if (isConnected(this.state)) {
+      this.state.cfgSaveState = "saving";
+      this._patchSaveBadges();
+    }
     if (this._cfgThrottleTimer) return;
     this._cfgThrottleTimer = setTimeout(async () => {
       this._cfgThrottleTimer = null;
@@ -370,6 +397,10 @@ class StudioApp {
       try {
         const updated = await this.fb.setCfg(batch, { persist });
         Object.assign(this.state.cfg, updated);
+        if (persist) {
+          this.state.cfgSaveState = "saved";
+          this._patchSaveBadges();
+        }
       } catch {
         // Slider drag errors will surface on final onchange persist.
       } finally {
@@ -433,13 +464,34 @@ class StudioApp {
     }, 55);
   }
 
-  async saveVialRgb() {
+  scheduleVialRgbAutoSave(delayMs = 380) {
     if (!this.vialRgb || !isConnected(this.state)) return;
+    this.state.matrix.saveState = "saving";
+    this._patchSaveBadges();
+    clearTimeout(this._vialSaveTimer);
+    this._vialSaveTimer = setTimeout(() => {
+      this._vialSaveTimer = null;
+      this.saveVialRgb({ silentToast: true });
+    }, delayMs);
+  }
+
+  async saveVialRgb({ silentToast = false } = {}) {
+    clearTimeout(this._vialThrottleTimer);
+    this._vialThrottleTimer = null;
+    clearTimeout(this._vialSaveTimer);
+    this._vialSaveTimer = null;
+    if (!this.vialRgb || !isConnected(this.state)) return;
+    this.state.matrix.saveState = "saving";
+    this._patchSaveBadges();
     try {
       await this.pushVialRgbLive();
       await this.vialRgb.save();
-      showToast("Saved RGB Matrix settings to EEPROM");
+      this.state.matrix.saveState = "saved";
+      this._patchSaveBadges();
+      if (!silentToast) showToast("Saved RGB Matrix settings to EEPROM");
     } catch (err) {
+      this.state.matrix.saveState = "error";
+      this._patchSaveBadges();
       showToast(err.message || "Failed to save VialRGB settings");
     }
   }

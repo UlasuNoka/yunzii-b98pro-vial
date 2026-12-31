@@ -15,13 +15,21 @@ import {
   ProtoFbError,
   STATUS,
 } from "../web/src/protocol/proto_fb.js";
-import { B98_VIALRGB_EFFECTS, VIALRGB_EFFECT_OFF, VialRgbClient } from "../web/src/protocol/vialrgb.js";
+import {
+  B98_VIALRGB_EFFECTS,
+  VIALRGB_EFFECT_META,
+  VIALRGB_EFFECT_OFF,
+  VialRgbClient,
+  getVialRgbEffectMeta,
+} from "../web/src/protocol/vialrgb.js";
 import { MockTransport } from "../web/src/transport/mock_transport.js";
 import { KB_KEYS } from "../web/src/data/geometry.js";
 import {
   AUX_COLORS,
+  BLED_MODE_META,
   CUSTOM_KEYCODES,
   IND_PRESETS,
+  SLED_MODE_META,
   createDefaultKeymaps,
 } from "../web/src/data/firmware_defs.js";
 import { BUILTIN_THEMES, hexToQmkHs, qmkHsvToHex } from "../web/src/data/themes.js";
@@ -201,7 +209,7 @@ test("0xFB Per-Key chunked write, live preview, CRC32 commit, read, and erase", 
   assert.equal(await fb.perkeyReadLayer(2, 4), null);
 });
 
-test("VialRGB client enumerates 17 B98 effects, sets mode safely, and blocks VIALRGB_EFFECT_OFF", async () => {
+test("VialRGB client enumerates 18 B98 effects (Direct + 17), sets mode safely, and blocks VIALRGB_EFFECT_OFF", async () => {
   const transport = new MockTransport({ seedDemoData: false });
   await transport.connect();
   const vial = new VialRgbClient(transport);
@@ -212,7 +220,8 @@ test("VialRGB client enumerates 17 B98 effects, sets mode safely, and blocks VIA
 
   const supported = await vial.getSupported();
   assert.equal(supported.length, B98_VIALRGB_EFFECTS.length);
-  assert.equal(supported.length, 17);
+  assert.equal(supported.length, 18);
+  assert.equal(supported.some((e) => e.id === 1 && e.name === "Direct"), true);
   assert.equal(supported.some((e) => e.id === VIALRGB_EFFECT_OFF), false);
 
   // Must refuse VIALRGB_EFFECT_OFF (0) to protect si2911 indicator callbacks.
@@ -228,6 +237,54 @@ test("VialRGB client enumerates 17 B98 effects, sets mode safely, and blocks VIA
   const before = transport.rgbEeWrites;
   await vial.save();
   assert.equal(transport.rgbEeWrites, before + 1);
+});
+
+test("Effect, BLED, and SLED control gating metadata covers all compiled modes accurately", () => {
+  for (const fx of B98_VIALRGB_EFFECTS) {
+    assert.ok(fx.id in VIALRGB_EFFECT_META, `Missing metadata for VialRGB mode #${fx.id}`);
+  }
+  const direct = getVialRgbEffectMeta(1);
+  assert.equal(direct.isDirect, true);
+  assert.equal(direct.usesColor, false);
+  assert.equal(direct.usesSpeed, false);
+
+  const solid = getVialRgbEffectMeta(2);
+  assert.equal(solid.usesColor, true);
+  assert.equal(solid.usesSpeed, false);
+
+  const heatmap = getVialRgbEffectMeta(29);
+  assert.equal(heatmap.usesColor, false);
+  assert.equal(heatmap.usesSpeed, false);
+
+  for (const rainbowId of [13, 14, 15, 16, 17, 18, 19, 20, 22]) {
+    const m = getVialRgbEffectMeta(rainbowId);
+    assert.equal(m.usesColor, false, `Rainbow mode #${rainbowId} must gate color`);
+    assert.equal(m.usesSpeed, true, `Rainbow mode #${rainbowId} must allow speed`);
+  }
+  for (const coloredId of [6, 21, 24, 31, 32, 40]) {
+    const m = getVialRgbEffectMeta(coloredId);
+    assert.equal(m.usesColor, true, `Mode #${coloredId} must allow color`);
+    assert.equal(m.usesSpeed, true, `Mode #${coloredId} must allow speed`);
+  }
+
+  // BLED (bled.c): 0 Flow (!color, speed), 1 Neon (!color, speed), 2 Breathing (both), 3 Solid (color, !speed)
+  assert.equal(BLED_MODE_META.length, 4);
+  assert.deepEqual(BLED_MODE_META.map((m) => [m.usesColor, m.usesSpeed]), [
+    [false, true],
+    [false, true],
+    [true, true],
+    [true, false],
+  ]);
+
+  // SLED (bled.c): 0 Flow (!color), 1 Cycle (both), 2 Neon (!color), 3 Breathing (both), 4 Solid (!speed)
+  assert.equal(SLED_MODE_META.length, 5);
+  assert.deepEqual(SLED_MODE_META.map((m) => [m.usesColor, m.usesSpeed]), [
+    [false, true],
+    [true, true],
+    [false, true],
+    [true, true],
+    [true, false],
+  ]);
 });
 
 test("Palettes and themes invariants hold", () => {

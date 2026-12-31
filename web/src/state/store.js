@@ -146,8 +146,9 @@ export function createStore() {
       val: 135,
       speed: 128,
       flags: LED_FLAG_ALL,
-      dirty: false,
+      saveState: "idle", // idle | saving | saved | error
     },
+    cfgSaveState: "idle", // idle | saving | saved | error
 
     // Local convenience notes for BT1..BT3 (browser localStorage only)
     btLabels: saved.btLabels || { BT1: "", BT2: "", BT3: "" },
@@ -164,9 +165,6 @@ export function createStore() {
     pkDirty: false,
     pkSaveState: "idle", // idle | unsaved | saving | saved | empty | error
     profiles: createEmptyProfiles(),
-
-    // Indicators screen draft status
-    indicatorsDirty: false,
 
     // Phase 4 Mapping (Read-only / Local Draft)
     kmLayer: 0,
@@ -328,7 +326,6 @@ export function restoreBackupPayload(state, json) {
       state.btLabels = { ...state.btLabels, ...json.btLabels };
     }
     state.pkDirty = true;
-    state.indicatorsDirty = true;
     persistPrefs(state);
     return true;
   }

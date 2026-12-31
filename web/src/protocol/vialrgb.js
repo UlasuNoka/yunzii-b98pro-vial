@@ -67,10 +67,59 @@ export const VIALRGB_EFFECT_NAMES = Object.freeze({
   44: "Pixel Fractal",
 });
 
-// Exact 17 effects compiled into YUNZII B98 PRO (keyboard.json rgb_matrix.animations).
+// Exact 18 effects compiled into YUNZII B98 PRO (VIALRGB_ENABLE Direct #1 + 17 keyboard.json animations).
 export const B98_VIALRGB_EFFECTS = Object.freeze([
-  2, 6, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 29, 31, 32, 40,
+  1, 2, 6, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 29, 31, 32, 40,
 ].map((id) => ({ id, name: VIALRGB_EFFECT_NAMES[id] })));
+
+// Verified control usage from upstream quantum/rgb_matrix/animations/*.h.
+export const VIALRGB_EFFECT_META = Object.freeze({
+  1: {
+    usesColor: false,
+    usesSpeed: false,
+    isDirect: true,
+    colorHint: "Host-driven RGB stream (hue/sat unused)",
+    speedHint: "Frame rate controlled by host app",
+    note: "External USB stream only (e.g. OpenRGB / SignalRGB) — LEDs stay dark without a host app.",
+  },
+  2: { usesColor: true, usesSpeed: false, speedHint: "Static effect (speed unused)" },
+  6: { usesColor: true, usesSpeed: true },
+  13: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  14: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  15: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  16: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  17: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  18: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  19: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  20: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  21: { usesColor: true, usesSpeed: true },
+  22: { usesColor: false, usesSpeed: true, colorHint: "Automatic rainbow spectrum (hue/sat unused)" },
+  24: { usesColor: true, usesSpeed: true },
+  29: {
+    usesColor: false,
+    usesSpeed: false,
+    colorHint: "Fixed thermal palette (blue to red)",
+    speedHint: "Fixed 25 ms decay interval",
+  },
+  31: { usesColor: true, usesSpeed: true },
+  32: { usesColor: true, usesSpeed: true },
+  40: { usesColor: true, usesSpeed: true },
+});
+
+export function getVialRgbEffectMeta(id) {
+  const m = VIALRGB_EFFECT_META[id];
+  if (!m) {
+    return { usesColor: true, usesSpeed: true, isDirect: false, colorHint: "", speedHint: "", note: "" };
+  }
+  return {
+    usesColor: Boolean(m.usesColor),
+    usesSpeed: Boolean(m.usesSpeed),
+    isDirect: Boolean(m.isDirect),
+    colorHint: m.colorHint || "",
+    speedHint: m.speedHint || "",
+    note: m.note || "",
+  };
+}
 
 const REPORT_SIZE = 32;
 
