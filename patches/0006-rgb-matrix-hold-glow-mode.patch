@@ -1,0 +1,146 @@
+diff --git a/quantum/rgb_matrix/animations/runners/effect_runner_reactive.h b/quantum/rgb_matrix/animations/runners/effect_runner_reactive.h
+index 5532a747..e8195868 100644
+--- a/quantum/rgb_matrix/animations/runners/effect_runner_reactive.h
++++ b/quantum/rgb_matrix/animations/runners/effect_runner_reactive.h
+@@ -11,11 +11,17 @@ bool effect_runner_reactive(effect_params_t* params, reactive_f effect_func) {
+     for (uint8_t i = led_min; i < led_max; i++) {
+         RGB_MATRIX_TEST_LED_FLAGS();
+         uint16_t tick = max_tick;
+-        // Reverse search to find most recent key hit
+-        for (int8_t j = g_last_hit_tracker.count - 1; j >= 0; j--) {
+-            if (g_last_hit_tracker.index[j] == i && g_last_hit_tracker.tick[j] < tick) {
+-                tick = g_last_hit_tracker.tick[j];
+-                break;
++        if (rgb_matrix_hold_glow_kb()) {
++            if (hold_tick[i] < tick) {
++                tick = hold_tick[i];
++            }
++        } else {
++            // Reverse search to find most recent key hit
++            for (int8_t j = g_last_hit_tracker.count - 1; j >= 0; j--) {
++                if (g_last_hit_tracker.index[j] == i && g_last_hit_tracker.tick[j] < tick) {
++                    tick = g_last_hit_tracker.tick[j];
++                    break;
++                }
+             }
+         }
+ 
+diff --git a/quantum/rgb_matrix/animations/runners/effect_runner_reactive_splash.h b/quantum/rgb_matrix/animations/runners/effect_runner_reactive_splash.h
+index 2e184914..45f54586 100644
+--- a/quantum/rgb_matrix/animations/runners/effect_runner_reactive_splash.h
++++ b/quantum/rgb_matrix/animations/runners/effect_runner_reactive_splash.h
+@@ -19,6 +19,12 @@ bool effect_runner_reactive_splash(uint8_t start, effect_params_t* params, react
+             uint16_t tick = scale16by8(g_last_hit_tracker.tick[j], qadd8(rgb_matrix_config.speed, 1));
+             hsv           = effect_func(hsv, dx, dy, dist, tick);
+         }
++        if (rgb_matrix_hold_glow_kb()) {
++            uint16_t hold_off = scale16by8(hold_tick[i], qadd8(rgb_matrix_config.speed, 1));
++            if (hold_off < 255) {
++                hsv.v = qadd8(hsv.v, (uint8_t)(255 - hold_off));
++            }
++        }
+         hsv.v     = scale8(hsv.v, rgb_matrix_config.hsv.v);
+         rgb_t rgb = rgb_matrix_hsv_to_rgb(hsv);
+         rgb_matrix_set_color(i, rgb.r, rgb.g, rgb.b);
+diff --git a/quantum/rgb_matrix/rgb_matrix.c b/quantum/rgb_matrix/rgb_matrix.c
+index 2c7c6e0a..5c6464b9 100644
+--- a/quantum/rgb_matrix/rgb_matrix.c
++++ b/quantum/rgb_matrix/rgb_matrix.c
+@@ -25,9 +25,14 @@ __attribute__((weak)) bool rgb_matrix_react_on_press_kb(void) {
+     return true;
+ #endif
+ }
++
++__attribute__((weak)) bool rgb_matrix_hold_glow_kb(void) {
++    return false;
++}
+ #include "progmem.h"
+ #include "eeconfig.h"
+ #include "keyboard.h"
++#include "matrix.h"
+ #include "sync_timer.h"
+ #include "debug.h"
+ #include <string.h>
+@@ -46,6 +51,10 @@ __attribute__((weak)) rgb_t rgb_matrix_hsv_to_rgb(hsv_t hsv) {
+     return hsv_to_rgb(hsv);
+ }
+ 
++#ifdef RGB_MATRIX_KEYREACTIVE_ENABLED
++static uint16_t hold_tick[RGB_MATRIX_LED_COUNT];
++#endif // RGB_MATRIX_KEYREACTIVE_ENABLED
++
+ // Generic effect runners
+ #include "rgb_matrix_runners.inc"
+ 
+@@ -207,6 +216,9 @@ void rgb_matrix_handle_key_event(uint8_t row, uint8_t col, bool pressed) {
+         last_hit_buffer.index[index] = led[i];
+         last_hit_buffer.tick[index]  = 0;
+         last_hit_buffer.count++;
++        if (rgb_matrix_hold_glow_kb() && led[i] < RGB_MATRIX_LED_COUNT) {
++            hold_tick[led[i]] = 0;
++        }
+     }
+ #endif // RGB_MATRIX_KEYREACTIVE_ENABLED
+ 
+@@ -275,6 +287,38 @@ static void rgb_task_timers(void) {
+         last_hit_buffer.tick[i] += deltaTime;
+         i++;
+     }
++
++    static bool hold_glow_was_active = false;
++    if (rgb_matrix_hold_glow_kb()) {
++        hold_glow_was_active = true;
++        uint8_t held_bits[(RGB_MATRIX_LED_COUNT + 7) / 8] = {0};
++        for (uint8_t r = 0; r < MATRIX_ROWS; ++r) {
++            for (uint8_t c = 0; c < MATRIX_COLS; ++c) {
++                if (matrix_is_on(r, c)) {
++                    uint8_t led = g_led_config.matrix_co[r][c];
++                    if (led != NO_LED && led < RGB_MATRIX_LED_COUNT) {
++                        held_bits[led >> 3] |= (uint8_t)(1U << (led & 7U));
++                    }
++                }
++            }
++        }
++        for (uint8_t i = 0; i < RGB_MATRIX_LED_COUNT; ++i) {
++            if (held_bits[i >> 3] & (uint8_t)(1U << (i & 7U))) {
++                hold_tick[i] = 0;
++            } else if (hold_tick[i] < UINT16_MAX) {
++                if (deltaTime > (uint32_t)(UINT16_MAX - hold_tick[i])) {
++                    hold_tick[i] = UINT16_MAX;
++                } else {
++                    hold_tick[i] += (uint16_t)deltaTime;
++                }
++            }
++        }
++    } else if (hold_glow_was_active) {
++        hold_glow_was_active = false;
++        for (uint8_t i = 0; i < RGB_MATRIX_LED_COUNT; ++i) {
++            hold_tick[i] = UINT16_MAX;
++        }
++    }
+ #endif // RGB_MATRIX_KEYREACTIVE_ENABLED
+ }
+ 
+@@ -495,6 +539,10 @@ void rgb_matrix_init(void) {
+     for (uint8_t i = 0; i < LED_HITS_TO_REMEMBER; ++i) {
+         last_hit_buffer.tick[i] = UINT16_MAX;
+     }
++
++    for (uint8_t i = 0; i < RGB_MATRIX_LED_COUNT; ++i) {
++        hold_tick[i] = UINT16_MAX;
++    }
+ #endif // RGB_MATRIX_KEYREACTIVE_ENABLED
+ 
+     eeconfig_init_rgb_matrix();
+diff --git a/quantum/rgb_matrix/rgb_matrix.h b/quantum/rgb_matrix/rgb_matrix.h
+index 53384727..8a0ff8b1 100644
+--- a/quantum/rgb_matrix/rgb_matrix.h
++++ b/quantum/rgb_matrix/rgb_matrix.h
+@@ -158,6 +158,7 @@ void rgb_matrix_set_color_all(uint8_t red, uint8_t green, uint8_t blue);
+ 
+ void rgb_matrix_handle_key_event(uint8_t row, uint8_t col, bool pressed);
+ bool rgb_matrix_react_on_press_kb(void);
++bool rgb_matrix_hold_glow_kb(void);
+ 
+ void rgb_matrix_task(void);
+ 

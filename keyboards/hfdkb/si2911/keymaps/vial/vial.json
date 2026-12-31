@@ -90,7 +90,7 @@
     },
     {
       "name": "React Mode",
-      "title": "Toggle RGB react on press/release",
+      "title": "Cycle RGB react mode (Release / Press / Hold Glow)",
       "shortName": "REACT_TOG"
     },
     {

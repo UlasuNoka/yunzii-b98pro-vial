@@ -161,7 +161,7 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
 
         case REACT_TOG: {
             if (record->event.pressed) {
-                ext_cfg.react_mode = (ext_cfg.react_mode == REACT_MODE_RELEASE) ? REACT_MODE_PRESS : REACT_MODE_RELEASE;
+                ext_cfg.react_mode = (ext_cfg.react_mode + 1) % REACT_MODE_COUNT;
                 ext_cfg_save();
             }
             return false;

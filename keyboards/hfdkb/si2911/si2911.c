@@ -186,6 +186,10 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
 bool rgb_matrix_react_on_press_kb(void) {
     return ext_cfg.react_mode != REACT_MODE_RELEASE;
 }
+
+bool rgb_matrix_hold_glow_kb(void) {
+    return ext_cfg.react_mode == REACT_MODE_HOLD_GLOW;
+}
 #endif
 
 #ifdef DIP_SWITCH_ENABLE
