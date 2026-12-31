@@ -590,21 +590,18 @@
   transition: background 180ms var(--ease), opacity 180ms var(--ease);
 }
 
-.effect-preview-matrix {
-  display: grid;
-  grid-template-columns: repeat(16, 1fr);
-  gap: 4px;
-  padding: 14px;
+.effect-preview-frame {
   border-radius: 10px;
-  background: #161618;
+  background: #141417;
   border: 1px solid var(--hairline-strong);
+  overflow: hidden;
+  line-height: 0;
 }
 
-.effect-cell {
-  aspect-ratio: 1.3;
-  border-radius: 3px;
-  background: #27272a;
-  transition: background 160ms linear;
+.effect-preview-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(124px, 14vw, 152px);
 }
 
 .test-keycap-btn {

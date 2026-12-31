@@ -48,8 +48,8 @@ class StudioApp {
     this._telemetryInFlight = false;
     this._cfgWriteInFlight = false;
     this._previewHeartbeatTimer = null;
-    this._fxAnimTimer = null;
-    this._fxTick = 0;
+    this._fxRafId = null;
+    this._fxStartMs = 0;
 
     // Throttled live-streaming and auto-commit buffers
     this._pendingPkIndices = new Set();
@@ -68,17 +68,35 @@ class StudioApp {
     this._bindGlobalControls();
     this.renderAll();
 
-    // Gentle animation loop for Effects preview canvas
-    this._fxAnimTimer = setInterval(() => {
-      this._fxTick += 1;
-      if (this.state.page === "effects") {
-        updateFxAnimationFrame(this.state, this._fxTick);
-      }
-    }, 160);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this._stopFxLoop();
+      else if (this.state.page === "effects") this._startFxLoop();
+    });
 
     // Silent reconnect if user already granted WebHID permission to this origin
     if (WebHidTransport.isSupported()) {
       this.connectWebHid({ silent: true }).catch(() => {});
+    }
+  }
+
+  _startFxLoop() {
+    if (this._fxRafId !== null || document.hidden || this.state.page !== "effects") return;
+    if (!this._fxStartMs) this._fxStartMs = performance.now();
+    const step = (now) => {
+      if (this.state.page !== "effects" || document.hidden) {
+        this._fxRafId = null;
+        return;
+      }
+      updateFxAnimationFrame(this.state, now - this._fxStartMs);
+      this._fxRafId = requestAnimationFrame(step);
+    };
+    this._fxRafId = requestAnimationFrame(step);
+  }
+
+  _stopFxLoop() {
+    if (this._fxRafId !== null) {
+      cancelAnimationFrame(this._fxRafId);
+      this._fxRafId = null;
     }
   }
 
@@ -99,11 +117,16 @@ class StudioApp {
 
   renderPage() {
     this._runPageCleanups();
+    this._stopFxLoop();
     const container = document.getElementById("pageContent");
     const { page } = this.state;
     if (page === "overview") { container.innerHTML = renderOverview(this.state); bindOverview(this); }
     else if (page === "perkey") { container.innerHTML = renderPerKey(this.state); bindPerKey(this); }
-    else if (page === "effects") { container.innerHTML = renderEffects(this.state); bindEffects(this); }
+    else if (page === "effects") {
+      container.innerHTML = renderEffects(this.state);
+      bindEffects(this);
+      this._startFxLoop();
+    }
     else if (page === "indicators") { container.innerHTML = renderIndicators(this.state); bindIndicators(this); }
     else if (page === "keymap") { container.innerHTML = renderKeymap(this.state); bindKeymap(this); }
     else if (page === "actions") { container.innerHTML = renderActions(this.state); bindActions(this); }

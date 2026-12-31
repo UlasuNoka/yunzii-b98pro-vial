@@ -33,6 +33,12 @@ import {
   createDefaultKeymaps,
 } from "../web/src/data/firmware_defs.js";
 import { BUILTIN_THEMES, hexToQmkHs, qmkHsvToHex } from "../web/src/data/themes.js";
+import {
+  FX_GRID_COLS,
+  FX_GRID_COUNT,
+  FX_GRID_ROWS,
+  computeEffectFrame,
+} from "../web/src/ui/fx_preview.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -285,6 +291,48 @@ test("Effect, BLED, and SLED control gating metadata covers all compiled modes a
     [true, true],
     [true, false],
   ]);
+});
+
+test("fx_preview computeEffectFrame renders valid 20x6 RGB buffers across all 18 compiled modes", () => {
+  assert.equal(FX_GRID_COLS, 20);
+  assert.equal(FX_GRID_ROWS, 6);
+  assert.equal(FX_GRID_COUNT, 120);
+
+  const mkState = (mode, overrides = {}) => ({
+    info: { maxBrightness: 180 },
+    matrix: {
+      mode,
+      hue: 16,
+      sat: 190,
+      val: 135,
+      speed: 128,
+      flags: LED_FLAG_ALL,
+      ...overrides,
+    },
+  });
+
+  // Direct (#1) and Matrix Off must produce an all-zero buffer.
+  const directBuf = computeEffectFrame(mkState(1), 500);
+  assert.equal(directBuf.length, FX_GRID_COUNT * 3);
+  assert.equal(directBuf.every((b) => b === 0), true);
+
+  const offBuf = computeEffectFrame(mkState(6, { flags: LED_FLAG_NONE }), 500);
+  assert.equal(offBuf.every((b) => b === 0), true);
+
+  // Every other compiled effect must produce lit pixels (and perceptually bright orange on Breathing/Solid).
+  for (const fx of B98_VIALRGB_EFFECTS) {
+    if (fx.id === 1) continue;
+    const buf = computeEffectFrame(mkState(fx.id), 650);
+    assert.equal(buf.length, FX_GRID_COUNT * 3);
+    const maxChannel = buf.reduce((m, b) => (b > m ? b : m), 0);
+    assert.ok(maxChannel > 40, `Expected visible RGB output for mode #${fx.id} (${fx.name}), got max=${maxChannel}`);
+  }
+
+  // Solid Color (#2) at 75% brightness should stay perceptually bright (V > 200 on dominant channel).
+  const solidBuf = computeEffectFrame(mkState(2, { hue: 0, sat: 255, val: 135 }), 0);
+  assert.ok(solidBuf[0] >= 210, `Expected bright perceptual red >= 210, got ${solidBuf[0]}`);
+  assert.equal(solidBuf[1], 0);
+  assert.equal(solidBuf[2], 0);
 });
 
 test("Palettes and themes invariants hold", () => {

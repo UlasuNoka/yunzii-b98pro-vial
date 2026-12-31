@@ -6,7 +6,7 @@ import {
   SLED_MODES,
   SLED_MODE_META,
 } from "../../data/firmware_defs.js";
-import { hexToHsv, hexToQmkHs, hsvToHex } from "../../data/themes.js";
+import { hexToQmkHs } from "../../data/themes.js";
 import { LED_FLAG_ALL, LED_FLAG_NONE } from "../../protocol/proto_fb.js";
 import { getVialRgbEffectMeta } from "../../protocol/vialrgb.js";
 import {
@@ -16,10 +16,12 @@ import {
   isConnected,
 } from "../../state/store.js";
 import { bindOfflineBanner, renderOfflineBanner } from "../chrome.js";
+import { FX_GRID_COUNT, computeEffectFrame, drawEffectCanvas } from "../fx_preview.js";
 import { catKnobSvg } from "../icons.js";
 
 const BLED_COLORS = AUX_COLORS.filter((c) => c.id >= 1); // 1..8 (no Rainbow for BLED)
 const SLED_SOLID_COLORS = AUX_COLORS.filter((c) => c.id >= 1); // 1..8 alongside Rainbow (0)
+const FX_FRAME_BUF = new Uint8Array(FX_GRID_COUNT * 3);
 
 function getSaveBadgeMeta(conn, saveState) {
   if (!conn) return { text: "Offline", cls: "" };
@@ -83,8 +85,8 @@ export function renderEffects(state) {
         </div>
       </div>
 
-      <div id="fxMatrixPreview" class="effect-preview-matrix" aria-label="Live matrix effect preview">
-        ${Array.from({ length: 48 }, (_, i) => `<div class="effect-cell" data-fx-cell="${i}"></div>`).join("")}
+      <div id="fxMatrixPreview" class="effect-preview-frame">
+        <canvas id="fxMatrixCanvas" class="effect-preview-canvas" aria-label="Live matrix effect preview (20x6 LED grid)"></canvas>
       </div>
 
       ${fxMeta.isDirect ? `
@@ -285,175 +287,11 @@ export function patchEffectsSaveDom(state) {
   });
 }
 
-// Simulated key hits for reactive / splash / heatmap preview cells (col, row, period, phase).
-const SIM_HITS = [
-  { c: 3, r: 1, period: 20, phase: 0 },
-  { c: 7, r: 0, period: 23, phase: 7 },
-  { c: 11, r: 2, period: 19, phase: 12 },
-  { c: 14, r: 1, period: 25, phase: 4 },
-  { c: 5, r: 2, period: 21, phase: 15 },
-];
-
-export function updateFxAnimationFrame(state, tick) {
-  const cells = document.querySelectorAll("#fxMatrixPreview .effect-cell");
-  if (!cells.length) return;
-
-  const matrixOn = state.matrix.flags !== LED_FLAG_NONE;
-  const maxBri = state.info?.maxBrightness ?? HW_SPEC.maxBrightness;
-  if (!matrixOn || state.matrix.val === 0) {
-    cells.forEach((cell) => { cell.style.background = "#1e1e21"; });
-    return;
-  }
-
-  const baseHex = getMatrixColorHex(state);
-  const base = hexToHsv(baseHex);
-  const brightScale = Math.max(0.08, state.matrix.val / maxBri);
-  const spd = 0.35 + (state.matrix.speed / 255) * 2.4;
-  const id = state.matrix.mode;
-  const t = tick * spd;
-
-  cells.forEach((cell, idx) => {
-    const col = idx % 16;
-    const row = Math.floor(idx / 16);
-    const dx = col - 7.5;
-    const dy = (row - 1) * 2.4;
-    let hex = "#1b1b1e";
-
-    switch (id) {
-      case 1: // Direct (external USB stream only — dark without host frames)
-        hex = "#1a1a1d";
-        break;
-      case 2: // Solid Color
-        hex = hsvToHex(base.h, base.s, Math.round(95 * brightScale));
-        break;
-      case 6: { // Breathing
-        const wave = 0.16 + 0.84 * (0.5 + 0.5 * Math.sin(t * 0.14));
-        hex = hsvToHex(base.h, base.s, Math.round(95 * wave * brightScale));
-        break;
-      }
-      case 13: // Cycle All
-        hex = hsvToHex(t * 5, 82, Math.round(92 * brightScale));
-        break;
-      case 14: // Cycle Left Right
-        hex = hsvToHex(col * 22 - t * 6, 82, Math.round(92 * brightScale));
-        break;
-      case 15: // Cycle Up Down
-        hex = hsvToHex(row * 68 - t * 6, 82, Math.round(92 * brightScale));
-        break;
-      case 16: // Rainbow Moving Chevron
-        hex = hsvToHex(col * 18 + Math.abs(row - 1) * 38 - t * 6, 82, Math.round(92 * brightScale));
-        break;
-      case 17: { // Cycle Out In
-        const dist = Math.hypot(dx, dy);
-        hex = hsvToHex(dist * 30 + t * 6, 82, Math.round(92 * brightScale));
-        break;
-      }
-      case 18: { // Cycle Out In Dual
-        const d1 = Math.hypot(col - 3.5, dy);
-        const d2 = Math.hypot(col - 11.5, dy);
-        hex = hsvToHex(Math.min(d1, d2) * 38 + t * 6, 82, Math.round(92 * brightScale));
-        break;
-      }
-      case 19: { // Cycle Pinwheel
-        const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
-        hex = hsvToHex(ang + t * 8, 82, Math.round(92 * brightScale));
-        break;
-      }
-      case 20: { // Cycle Spiral
-        const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
-        const dist = Math.hypot(dx, dy);
-        hex = hsvToHex(ang + dist * 24 - t * 7, 82, Math.round(92 * brightScale));
-        break;
-      }
-      case 21: { // Dual Beacon (anchored to base.h)
-        const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
-        const beam = Math.sin(((ang * 2) - t * 10) * (Math.PI / 180));
-        const hue = base.h + beam * 75;
-        const v = 42 + 53 * (0.5 + 0.5 * beam);
-        hex = hsvToHex(hue, base.s, Math.round(v * brightScale));
-        break;
-      }
-      case 22: { // Rainbow Beacon
-        const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
-        const beam = 0.5 + 0.5 * Math.cos((ang - t * 9) * (Math.PI / 180));
-        hex = hsvToHex(ang + t * 6, 85, Math.round((30 + 65 * beam) * brightScale));
-        break;
-      }
-      case 24: { // Raindrops (base.h + quantized offsets)
-        const slot = Math.floor((t * 0.45 + idx * 0.73));
-        const hash = ((idx * 37 + slot * 17) % 13);
-        const dropHue = base.h + (hash - 6) * 28;
-        const phase = 1 - ((t * 0.45 + idx * 0.73) % 1);
-        const active = hash < 4 ? (0.35 + 0.65 * phase) : 0.16;
-        hex = hsvToHex(dropHue, Math.max(45, base.s), Math.round(92 * active * brightScale));
-        break;
-      }
-      case 29: { // Typing Heatmap (fixed decay speed, blue -> cyan -> green -> yellow -> red)
-        let heat = 0;
-        for (const h of SIM_HITS) {
-          const age = (tick + h.phase) % h.period;
-          const dist = Math.hypot(col - h.c, (row - h.r) * 1.4);
-          if (dist < 2.8) {
-            const decay = Math.max(0, 1 - age / 14);
-            heat = Math.max(heat, decay * (1 - dist / 3.0));
-          }
-        }
-        if (heat < 0.05) {
-          hex = "#1b1c22";
-        } else {
-          const hue = 230 * (1 - Math.min(1, heat));
-          hex = hsvToHex(hue, 88, Math.round((30 + 65 * heat) * brightScale));
-        }
-        break;
-      }
-      case 31: { // Solid Reactive Simple (dark background, key lights & fades)
-        let glow = 0;
-        for (const h of SIM_HITS) {
-          if (col === h.c && row === h.r) {
-            const age = (t * 0.8 + h.phase) % h.period;
-            glow = Math.max(glow, Math.max(0, 1 - age / 9));
-          }
-        }
-        hex = glow > 0.04
-          ? hsvToHex(base.h, base.s, Math.round(95 * glow * brightScale))
-          : "#1d1d21";
-        break;
-      }
-      case 32: { // Solid Reactive (lit base.h, hue shifts on press and decays back)
-        let hit = 0;
-        for (const h of SIM_HITS) {
-          if (col === h.c && row === h.r) {
-            const age = (t * 0.8 + h.phase) % h.period;
-            hit = Math.max(hit, Math.max(0, 1 - age / 9));
-          }
-        }
-        hex = hsvToHex(base.h + hit * 130, base.s, Math.round((78 + 18 * hit) * brightScale));
-        break;
-      }
-      case 40: { // Multisplash (expanding color ripples from simulated hits)
-        let bestWave = 0;
-        let bestHue = base.h;
-        for (const h of SIM_HITS) {
-          const age = (t * 0.9 + h.phase) % h.period;
-          const radius = age * 0.75;
-          const dist = Math.hypot(col - h.c, (row - h.r) * 1.6);
-          const ring = Math.max(0, 1 - Math.abs(dist - radius) * 0.65) * Math.max(0, 1 - age / 14);
-          if (ring > bestWave) {
-            bestWave = ring;
-            bestHue = base.h + dist * 26 + h.phase * 14;
-          }
-        }
-        hex = bestWave > 0.05
-          ? hsvToHex(bestHue, Math.max(60, base.s), Math.round(95 * bestWave * brightScale))
-          : "#1b1b1f";
-        break;
-      }
-      default:
-        hex = hsvToHex(base.h, base.s, Math.round(88 * brightScale));
-        break;
-    }
-    cell.style.background = hex;
-  });
+export function updateFxAnimationFrame(state, timeMs = 0) {
+  const canvas = document.getElementById("fxMatrixCanvas");
+  if (!canvas) return;
+  computeEffectFrame(state, timeMs, FX_FRAME_BUF);
+  drawEffectCanvas(canvas, FX_FRAME_BUF);
 }
 
 export function bindEffects(app) {
